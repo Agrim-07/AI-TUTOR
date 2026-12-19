@@ -14,6 +14,7 @@ from tutor.analysis.deep_analysis import DeepAnalyzer
 from tutor.assessment.assessor import Assessor
 from tutor.channels.web.server import create_web_app
 from tutor.config.settings import Settings, get_settings
+from tutor.core.export_service import ExportService
 from tutor.core.jobs import AsyncioJobRunner, JobRunner
 from tutor.core.plan_service import PlanService
 from tutor.core.subject_setup import SubjectSetup
@@ -28,6 +29,7 @@ from tutor.llm.ollama_provider import OllamaProvider
 from tutor.llm.router import Job, ModelRouter
 from tutor.logging_setup import configure_logging
 from tutor.profile.flow import ProfileFlow
+from tutor.rendering.pdf import ReportLabRenderer
 from tutor.repositories import sqlite as repo
 from tutor.storage.base import LocalBlobStorage
 from tutor.teaching.claims import ClaimExtractor
@@ -86,18 +88,21 @@ def _wire(
         jobs=jobs,
         max_upload_bytes=settings.max_upload_mb * MB,
     )
+    lessons, attempts = repo.SQLiteLessonRepository(db), repo.SQLiteAttemptRepository(db)
+    claim_repo = repo.SQLiteClaimRepository(db)
+    exports = ExportService(concepts, lessons, attempts, claim_repo, mastery, ReportLabRenderer())
     teaching = TeachingHandler(
         states=repo.SQLiteSubjectStateRepository(db),
         concepts=concepts,
         mastery=mastery,
-        attempts=repo.SQLiteAttemptRepository(db),
+        attempts=attempts,
         misconceptions=repo.SQLiteMisconceptionRepository(db),
         traces=repo.SQLiteTraceRepository(db),
         plans=plans,
         writer=Writer(llm, router),
         assessor=Assessor(llm, router),
-        lessons=repo.SQLiteLessonRepository(db),
-        claims=ClaimExtractor(llm, router, repo.SQLiteClaimRepository(db)),
+        lessons=lessons,
+        claims=ClaimExtractor(llm, router, claim_repo),
         jobs=jobs,
         clock=clock,
     )
@@ -119,6 +124,7 @@ def _wire(
         syllabus=syllabus,
         plans=plans,
         teaching=teaching,
+        exports=exports,
         clock=clock,
     )
 

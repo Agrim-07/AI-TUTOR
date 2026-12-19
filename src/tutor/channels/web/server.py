@@ -12,11 +12,12 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from tutor.channels.base import InboundMessage, OutboundReply, TutorPort
+from tutor.core.export_service import ExportKind
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,19 @@ def create_web_app(
             _stream_parts(tutor.upload(user_id, file.filename or "upload", data)),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/export/{kind}")
+    async def export(kind: ExportKind, user_id: str) -> Response:
+        if not USER_ID_PATTERN.match(user_id):
+            raise HTTPException(status_code=422, detail="invalid user id")
+        exported = tutor.export(user_id, kind)
+        if exported is None:
+            raise HTTPException(status_code=404, detail="Finish the profile first.")
+        return Response(
+            exported.data,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{exported.filename}"', "Cache-Control": "no-store"},
         )
 
     @app.get("/api/subject")

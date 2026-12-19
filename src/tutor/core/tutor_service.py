@@ -15,6 +15,7 @@ from typing import Any
 
 from tutor.channels.base import InboundMessage, OutboundReply
 from tutor.core import session
+from tutor.core.export_service import ExportedFile, ExportKind, ExportService
 from tutor.core.knowledge_map import build_map, map_as_text
 from tutor.core.plan_service import PlanService
 from tutor.core.subject_setup import SubjectSetup
@@ -41,6 +42,7 @@ RESET_COMMANDS = {"/reset", "reset profile"}
 PLAN_COMMANDS = {"plan", "/plan", "my plan", "study plan"}
 MAP_COMMANDS = {"map", "/map", "progress", "knowledge map"}
 SUBJECTS_COMMANDS = {"subjects", "/subjects", "my subjects"}
+PDF_COMMANDS = {"pdf", "notes pdf", "/pdf", "q&a pdf", "qa pdf", "download notes", "export"}
 SAMPLE_COMMANDS = {"sample", "use sample", "demo syllabus"}
 SWITCH = re.compile(r"^(?:/subject|switch(?: to)?|study)\s+(.{2,40})$", re.IGNORECASE)
 PLAN_PREVIEW_DAYS = 3
@@ -50,7 +52,7 @@ WELCOME = (
     "A few quick questions first, so I only teach what matters to you."
 )
 SERVICE_ERROR = "Sorry, the local model didn't respond properly. Please try again in a moment."
-HELP = "Commands: 'next' (next planned topic), a topic name, 'plan', 'map', 'subjects', 'switch to <code>'."
+HELP = "Commands: 'next' (next planned topic), a topic name, 'plan', 'map', 'pdf', 'subjects', 'switch to <code>'."
 
 
 class TutorService:
@@ -68,8 +70,10 @@ class TutorService:
         syllabus: SyllabusService,
         plans: PlanService,
         teaching: TeachingHandler,
+        exports: ExportService,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
+        self._exports = exports
         self._profiles = profiles
         self._sessions = sessions
         self._settings = settings
@@ -118,6 +122,11 @@ class TutorService:
             yield OutboundReply(str(exc))
             return
         yield self._after_ingest(ref, result)
+
+    def export(self, user_id: str, kind: ExportKind) -> ExportedFile | None:
+        """Notes or Q&A PDF of the active subject (None before a subject exists)."""
+        ref = self._settings.get(user_id).active_subject()
+        return self._exports.export(ref, kind, self._clock()) if ref else None
 
     def subject_view(self, user_id: str) -> dict[str, Any]:
         """Knowledge map, plan and subject list for the active subject (web side panel)."""
@@ -197,6 +206,13 @@ class TutorService:
             return
         if command in PLAN_COMMANDS:
             yield OutboundReply(self._plan_text(ref, profile, settings))
+            return
+        if command in PDF_COMMANDS:
+            yield OutboundReply(
+                f"Your {ref.subject_code} PDFs are ready: use 'Notes PDF' or 'Q&A PDF' in the side panel. "
+                "They include only this subject, and every model-written statement is labelled unverified "
+                "until it is checked."
+            )
             return
         if command in MAP_COMMANDS:
             yield OutboundReply(map_as_text(build_map(self._concepts.list(ref), self._mastery.for_subject(ref))))

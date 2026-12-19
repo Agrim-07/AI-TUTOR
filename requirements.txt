@@ -1,5 +1,5 @@
 # Runtime. Later stages append: strands-agents[ollama], mcp, python-telegram-bot,
-# reportlab, rapidocr-onnxruntime, boto3.
+# rapidocr-onnxruntime, boto3.
 pydantic>=2.7
 pydantic-settings>=2.3
 PyYAML>=6.0
@@ -9,3 +9,4 @@ uvicorn>=0.30
 python-multipart>=0.0.9
 pypdf>=5
 tzdata>=2024.1
+reportlab>=4.2

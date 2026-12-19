@@ -56,3 +56,7 @@ body {
 .item { margin-left: 10px; }
 #attach { font-size: 18px; padding: 4px 10px; }
 @media (max-width: 900px) { .panel { display: none; } }
+.downloads { display: flex; gap: 6px; margin-bottom: 8px; }
+.dl { flex: 1; text-align: center; color: var(--accent); border: 1px dashed #2c4569; border-radius: 8px; padding: 5px; text-decoration: none; font-size: 13px; }
+.dl:hover { border-style: solid; }
+.dl[hidden] { display: none; }

@@ -171,6 +171,11 @@ async function refreshPanel() {
     const view = await res.json();
     document.getElementById("subject-badge").textContent = view.active || "";
     document.getElementById("analysis").textContent = view.active ? "Deep analysis: " + (view.analysis || "none") : "";
+    for (const kind of ["notes", "qa"]) {
+      const link = document.getElementById("dl-" + kind);
+      link.hidden = !view.active;
+      link.href = "/api/export/" + kind + "?user_id=" + encodeURIComponent(userId());
+    }
     renderMap(view.map);
     renderPlan(view.plan);
   } catch (err) { /* panel is optional */ }
