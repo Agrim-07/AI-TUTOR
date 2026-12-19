@@ -30,7 +30,7 @@ class ScriptedLLM(LLMProvider):
 
     async def embed(self, model_id: str, texts: Sequence[str]) -> list[list[float]]:
         self.calls.append(("embed", model_id, []))
-        return [[float(len(t))] for t in texts]
+        return [bag_of_words(t) for t in texts]
 
 
 class RecordingJobRunner:
@@ -46,3 +46,15 @@ class RecordingJobRunner:
         jobs, self.jobs = self.jobs, []
         for _, job in jobs:
             await job()
+
+
+EMBED_DIM = 64
+
+
+def bag_of_words(text: str) -> list[float]:
+    """Deterministic stand-in for an embedding: texts sharing words get similar vectors."""
+    vector = [0.0] * EMBED_DIM
+    for word in text.lower().replace(":", " ").split():
+        if word not in {"search_query", "search_document", "the", "a", "of", "and", "an"}:
+            vector[sum(map(ord, word)) % EMBED_DIM] += 1.0
+    return vector

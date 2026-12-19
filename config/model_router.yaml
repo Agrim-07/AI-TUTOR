@@ -1,4 +1,8 @@
 # Model router. Jobs map to roles; roles map to model ids per provider and MODEL_TIER.
+# Any model id may carry a backend prefix to mix local and hosted models in one tier, e.g.
+#   writer: openai:gpt-4.1-mini     (hosted; needs OPENAI_API_KEY; data leaves the machine)
+#   embed: ollama:nomic-embed-text  (local, inside a hosted tier)
+# Ids without a prefix use the MODEL_PROVIDER backend.
 # Swapping a model is an edit here. "assessor" and "verifier" are deliberately a
 # different model family from "writer" where the tier allows it.
 jobs:
@@ -10,6 +14,7 @@ jobs:
   routing: fast
   assessment: assessor
   guardrail: small
+  topic_matching: small   # measured: llama3.2:3b maps jargon to syllabus topics far better than qwen2.5:3b
   embedding: embed
 
 models:
@@ -49,3 +54,16 @@ models:
       assessor: ${BEDROCK_FAST_MODEL_ID}
       small: ${BEDROCK_SMALL_MODEL_ID}
       embed: ${BEDROCK_EMBED_MODEL_ID}
+  openai_compatible:
+    # Hosted, all roles. Ids come from OPENAI_*_MODEL_ID in .env. Every tier uses the same ids;
+    # to vary by tier, write prefixed ids (openai:...) directly into the ollama tiers above instead.
+    small: &openai_roles
+      strong: ${OPENAI_STRONG_MODEL_ID}
+      writer: ${OPENAI_STRONG_MODEL_ID}
+      fast: ${OPENAI_FAST_MODEL_ID}
+      verifier: ${OPENAI_VERIFIER_MODEL_ID}
+      assessor: ${OPENAI_VERIFIER_MODEL_ID}
+      small: ${OPENAI_SMALL_MODEL_ID}
+      embed: ${OPENAI_EMBED_MODEL_ID}
+    default: *openai_roles
+    quality: *openai_roles

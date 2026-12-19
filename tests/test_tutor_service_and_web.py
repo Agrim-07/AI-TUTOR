@@ -30,6 +30,7 @@ GOOD = {
 BAD = {"ideas": [{"idea": "programs ask the operating system for services", "present": False}]}
 COLLEGE = ["yes", "1", "B.Tech CSE sem 5", "TCS 514", "in 20 days", "8+ CGPA", "90", "some basics"]
 USER = "user_12345"
+DEV = {"X-Tutor-Device": USER}
 SCOPE = "course=b.tech cse sem 5"
 
 
@@ -95,10 +96,10 @@ async def test_wrong_answer_stores_misconception_record(settings):
 
 
 async def test_topic_outside_syllabus_is_flagged_not_silently_taught(settings):
-    tutor = make(settings)
+    tutor = make(settings, [{"topics": []}])
     await onboard_college(tutor)
     reply = await say(tutor, "quantum chromodynamics")
-    assert "isn't in the TCS 514 syllabus scope" in texts(reply)
+    assert "doesn't seem to be in the TCS 514 syllabus scope" in texts(reply)
     assert "Teach it anyway" in reply[-1].buttons
 
 
@@ -174,22 +175,22 @@ def test_web_chat_upload_and_subject_endpoints(settings):
     assert client.get("/").status_code == 200
 
     def chat(message):
-        response = client.post("/api/chat", json={"user_id": USER, "message": message})
+        response = client.post("/api/chat", json={"message": message}, headers=DEV)
         return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
     assert chat("")[-1]["type"] == "done"
     for answer in COLLEGE:
         chat(answer)
     sample = Path(settings.samples_dir, "TCS-514_operating_systems.txt").read_bytes()
-    response = client.post("/api/upload", data={"user_id": USER}, files={"file": ("os.txt", sample, "text/plain")})
+    response = client.post("/api/upload", headers=DEV, files={"file": ("os.txt", sample, "text/plain")})
     assert "concepts across 5 units" in response.text
-    view = client.get("/api/subject", params={"user_id": USER}).json()
+    view = client.get("/api/subject", headers=DEV).json()
     assert view["active"] == "TCS 514" and view["map"]["counts"]["total"] == 44 and view["plan"]["days"]
-    too_big = client.post("/api/upload", data={"user_id": USER}, files={"file": ("x.txt", b"x" * 200_001)})
+    too_big = client.post("/api/upload", headers=DEV, files={"file": ("x.txt", b"x" * 200_001)})
     assert too_big.status_code == 413
-    assert client.get("/api/subject", params={"user_id": "bad id!"}).status_code == 422
-    assert client.post("/api/chat", json={"user_id": "bad id!", "message": "x"}).status_code == 422
-    assert client.post("/api/chat", json={"user_id": USER, "message": "x" * 51}).status_code == 413
+    assert client.get("/api/subject", headers={"X-Tutor-Device": "bad id!"}).status_code == 422
+    assert client.post("/api/chat", json={"message": "x"}, headers={"X-Tutor-Device": "bad id!"}).status_code == 422
+    assert client.post("/api/chat", json={"message": "x" * 51}, headers=DEV).status_code == 413
 
 
 async def test_migrated_user_with_only_learner_requests_is_asked_for_syllabus(settings):
@@ -207,3 +208,22 @@ async def test_migrated_user_with_only_learner_requests_is_asked_for_syllabus(se
         ref, [Concept("adhoc/x", "Learner requests", "x", origin=ConceptOrigin.LEARNER_REQUEST)]
     )
     assert "need the syllabus" in texts(await say(tutor, "next"))
+
+
+def test_identity_comes_only_from_the_resolver(settings):
+    from tutor.channels.web.identity import IdentityResolver
+
+    client = TestClient(create_web_app(make(settings), max_message_chars=100))
+    assert client.post("/api/chat", json={"message": "hi"}).status_code == 401  # no device id
+    # a body user_id is ignored: identity cannot be chosen by the request body
+    spoof = client.post("/api/chat", json={"message": "", "user_id": "victim_1234"}, headers=DEV)
+    assert spoof.status_code == 200
+
+    class FixedSession(IdentityResolver):  # what a Phase 2 OIDC session resolver plugs into
+        async def __call__(self, request):
+            return "oidc_sub_abc123"
+
+    tutor = make(settings)
+    authed = TestClient(create_web_app(tutor, max_message_chars=100, identity=FixedSession()))
+    assert authed.post("/api/chat", json={"message": ""}).status_code == 200
+    assert tutor.subject_view("oidc_sub_abc123")["active"] is None  # session user exists, no subject yet

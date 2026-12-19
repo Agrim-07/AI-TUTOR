@@ -100,8 +100,10 @@ class TeachingHandler:
         lessons: LessonRepository,
         claims: ClaimExtractor,
         jobs: JobRunner,
+        semantic: concept_matcher.SemanticMatcher,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
+        self._semantic = semantic
         self._lessons = lessons
         self._claims = claims
         self._jobs = jobs
@@ -157,19 +159,38 @@ class TeachingHandler:
         self, ref: SubjectRef, profile: UserProfile, state: dict[str, Any], text: str, today: date
     ) -> AsyncIterator[str | OutboundReply]:
         concepts = self._concepts.list(ref)
-        concept = self._next_planned(ref, profile, concepts, today) if text.lower() in NEXT_PHRASES else None
+        suggested = state.pop("suggestions", {})
+        concept = self._concepts.get(ref, suggested[text]) if text in suggested else None
+        if concept is None and text.lower() in NEXT_PHRASES:
+            concept = self._next_planned(ref, profile, concepts, today)
         concept = concept or concept_matcher.match(text, self._untaught_first(ref, concepts))
         if concept is None:
-            state.update(phase=PHASE_CONFIRM_EXTRA, pending_topic=text[:120])
-            closest = [c.title for _, c in concept_matcher.best_matches(text, concepts)]
-            yield OutboundReply(
-                f"'{text[:80]}' isn't in the {ref.subject_code} syllabus scope."
-                + (" Closest topics in your syllabus are below." if closest else ""),
-                buttons=[*closest, "Teach it anyway"],
-            )
+            async for part in self._suggest(ref, state, text, concepts):
+                yield part
             return
         async for part in self._teach(ref, profile, state, concept):
             yield part
+
+    async def _suggest(
+        self, ref: SubjectRef, state: dict[str, Any], text: str, concepts: list[Concept]
+    ) -> AsyncIterator[OutboundReply]:
+        """No word match: offer the semantically closest syllabus concepts for the learner to confirm."""
+        in_scope = [c for c in concepts if c.origin is not ConceptOrigin.LEARNER_REQUEST]
+        try:  # the semantic layer is the judge: an empty answer means "not in this syllabus"
+            semantic = await self._semantic.suggest(ref.user_id, text, in_scope, self._untaught_first(ref, in_scope))
+            options = {c.topic: c.concept_id for _, c in semantic}  # teaching starts at the first untaught concept
+        except concept_matcher.SemanticUnavailableError:  # models down: partial word matches are the best we have
+            options = {c.title: c.concept_id for _, c in concept_matcher.best_matches(text, in_scope)}
+        state.update(phase=PHASE_CONFIRM_EXTRA, pending_topic=text[:120], suggestions=options)
+        self._trace(ref, "matcher", "suggest", {"query": text[:120], "options": list(options)})
+        if options:
+            lead = (
+                f"I couldn't find '{text[:80]}' word-for-word in your {ref.subject_code} syllabus. "
+                "Did you mean one of these?"
+            )
+        else:
+            lead = f"'{text[:80]}' doesn't seem to be in the {ref.subject_code} syllabus scope."
+        yield OutboundReply(lead, buttons=[*options, "Teach it anyway"])
 
     def _untaught_first(self, ref: SubjectRef, concepts: list[Concept]) -> list[Concept]:
         """Among equally good matches, prefer concepts not yet taught."""

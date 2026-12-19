@@ -8,6 +8,24 @@ const sendButton = document.getElementById("send");
 const fileInput = document.getElementById("file");
 const attachButton = document.getElementById("attach");
 
+// Identity: today an anonymous per-browser device id (local demo only). Phase 2 replaces this with a
+// server-side sign-in session (OIDC); only identityHeaders() and the server's IdentityResolver change.
+function identityHeaders() {
+  return { "X-Tutor-Device": userId() };
+}
+
+async function download(kind) {
+  const res = await fetch("/api/export/" + kind, { headers: identityHeaders() });
+  if (!res.ok) { addBubble("tutor", "Could not build the PDF yet (" + res.status + ")."); return; }
+  const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name ? name[1] : kind + ".pdf";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 function userId() {
   let id = localStorage.getItem("tutor_user_id");
   if (!id) {
@@ -100,17 +118,16 @@ function send(text) {
   if (text) addBubble("me", text);
   return post("/api/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId(), message: text }),
+    headers: { "Content-Type": "application/json", ...identityHeaders() },
+    body: JSON.stringify({ message: text }),
   }, text ? "Thinking… (local model; the first reply can take up to a minute)" : null);
 }
 
 function uploadFile(file) {
   addBubble("me", "📎 " + file.name);
   const form = new FormData();
-  form.append("user_id", userId());
   form.append("file", file);
-  return post("/api/upload", { method: "POST", body: form }, "Reading your syllabus…");
+  return post("/api/upload", { method: "POST", body: form, headers: identityHeaders() }, "Reading your syllabus…");
 }
 
 function el(tag, cls, text) {
@@ -166,7 +183,7 @@ function renderPlan(plan) {
 
 async function refreshPanel() {
   try {
-    const res = await fetch("/api/subject?user_id=" + encodeURIComponent(userId()));
+    const res = await fetch("/api/subject", { headers: identityHeaders() });
     if (!res.ok) return;
     const view = await res.json();
     document.getElementById("subject-badge").textContent = view.active || "";
@@ -174,7 +191,7 @@ async function refreshPanel() {
     for (const kind of ["notes", "qa"]) {
       const link = document.getElementById("dl-" + kind);
       link.hidden = !view.active;
-      link.href = "/api/export/" + kind + "?user_id=" + encodeURIComponent(userId());
+      link.dataset.kind = kind;
     }
     renderMap(view.map);
     renderPlan(view.plan);
@@ -187,6 +204,10 @@ for (const tab of document.querySelectorAll(".tabs button")) {
     document.getElementById("tab-map").hidden = tab.dataset.tab !== "map";
     document.getElementById("tab-plan").hidden = tab.dataset.tab !== "plan";
   });
+}
+
+for (const kind of ["notes", "qa"]) {
+  document.getElementById("dl-" + kind).addEventListener("click", (e) => { e.preventDefault(); download(kind); });
 }
 
 attachButton.addEventListener("click", () => fileInput.click());
@@ -203,4 +224,18 @@ form.addEventListener("submit", (e) => {
   send(text);
 });
 
+async function checkHosted() {
+  try {
+    const health = await (await fetch("/api/health")).json();
+    const jobs = Object.keys(health.hosted_jobs || {});
+    const banner = document.getElementById("hosted-banner");
+    if (jobs.length) {
+      banner.textContent = "Privacy notice: hosted models are enabled, so text for these steps leaves this computer: "
+        + jobs.join(", ") + ". Local-only mode keeps everything on your machine.";
+      banner.hidden = false;
+    }
+  } catch (err) { /* health is optional */ }
+}
+
+checkHosted();
 send(""); // greet / resume on load

@@ -22,6 +22,7 @@ class Job(StrEnum):
     ROUTING = "routing"
     ASSESSMENT = "assessment"
     GUARDRAIL = "guardrail"
+    TOPIC_MATCHING = "topic_matching"
     EMBEDDING = "embedding"
 
 
@@ -65,8 +66,8 @@ class ModelRouter:
                 raise RouterConfigError(f"job '{job.value}' has no role mapping")
             if role not in table:
                 raise RouterConfigError(f"role '{role}' missing for {self.provider}/{self.tier}")
-            if "${" in table[role]:
-                raise RouterConfigError(f"role '{role}' uses an unset env var: {table[role]}")
+            if "${" in table[role] or not table[role].strip():
+                raise RouterConfigError(f"role '{role}' uses an unset env var or empty model id: {table[role]!r}")
 
     def model_for(self, job: Job) -> str:
         """Return the concrete model id to use for a job."""

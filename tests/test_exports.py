@@ -23,6 +23,10 @@ USER = "user_12345"
 COLLEGE = ["yes", "1", "B.Tech CSE sem 5", "TCS 514", "in 20 days", "8+ CGPA", "90", "some basics", "sample"]
 
 
+def dev(user):
+    return {"X-Tutor-Device": user}
+
+
 def pdf_text(data: bytes) -> str:
     return " ".join(" ".join((page.extract_text() or "").split()) for page in PdfReader(io.BytesIO(data)).pages)
 
@@ -84,9 +88,9 @@ def test_renderer_handles_bullets_bold_and_unicode(tmp_path):
 async def test_web_download_endpoint(settings):
     tutor = await studied_tutor(settings)
     client = TestClient(create_web_app(tutor, max_message_chars=100))
-    response = client.get("/api/export/notes", params={"user_id": USER})
+    response = client.get("/api/export/notes", headers=dev(USER))
     assert response.status_code == 200 and response.headers["content-type"] == "application/pdf"
     assert 'filename="TCS-514_notes.pdf"' in response.headers["content-disposition"]
-    assert client.get("/api/export/notes", params={"user_id": "new_user_9"}).status_code == 404
-    assert client.get("/api/export/secrets", params={"user_id": USER}).status_code == 422
-    assert client.get("/api/export/qa", params={"user_id": "../etc"}).status_code == 422
+    assert client.get("/api/export/notes", headers=dev("new_user_9")).status_code == 404
+    assert client.get("/api/export/secrets", headers=dev(USER)).status_code == 422
+    assert client.get("/api/export/qa", headers=dev("../etc")).status_code == 422

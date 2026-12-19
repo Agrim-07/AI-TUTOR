@@ -17,6 +17,7 @@ class ModelProvider(StrEnum):
 
     OLLAMA = "ollama"
     BEDROCK = "bedrock"
+    OPENAI_COMPATIBLE = "openai_compatible"  # hosted: data leaves the machine (docs/PRIVACY.md)
 
 
 class ModelTier(StrEnum):
@@ -56,6 +57,18 @@ class Settings(BaseSettings):
     bedrock_embed_model_id: str = ""
     bedrock_guardrail_id: str = ""
 
+    # OpenAI-compatible hosted models (OpenAI, Groq, OpenRouter, Together, vLLM, LM Studio, ...).
+    # The key comes ONLY from .env; it is a SecretStr so it never appears in logs or reprs.
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: SecretStr | None = None
+    openai_strong_model_id: str = ""
+    openai_fast_model_id: str = ""
+    openai_verifier_model_id: str = ""
+    openai_small_model_id: str = ""
+    openai_embed_model_id: str = ""
+    hosted_timeout_seconds: float = Field(default=120.0, ge=5)
+    hosted_max_tokens: int = Field(default=2048, ge=128)
+
     repository_backend: RepositoryBackend = RepositoryBackend.SQLITE
     sqlite_path: Path = PROJECT_ROOT / "data" / "tutor.db"
     dynamodb_region: str = "us-east-1"
@@ -75,7 +88,7 @@ class Settings(BaseSettings):
     verified_cache_ttl_days: int = Field(default=30, ge=1)
     log_level: str = "INFO"
 
-    @field_validator("telegram_bot_token", "dynamodb_endpoint_url", mode="before")
+    @field_validator("telegram_bot_token", "openai_api_key", "dynamodb_endpoint_url", mode="before")
     @classmethod
     def _blank_is_none(cls, value: object) -> object:
         """Treat empty .env entries as 'not configured'."""

@@ -9,6 +9,7 @@ from tutor.assessment import memory
 from tutor.assessment.assessor import Assessor
 from tutor.channels.base import InboundMessage, OutboundReply
 from tutor.domain.models import Attempt, ClaimStatus, MemoryLayer, SubjectRef, Verdict
+from tutor.llm.base import LLMError
 from tutor.llm.router import ModelRouter
 from tutor.repositories.sqlite import (
     SQLiteAttemptRepository,
@@ -208,3 +209,87 @@ async def test_near_copy_of_an_asked_question_is_rejected(settings):
     llm = ScriptedLLM([json.dumps(near), json.dumps(Q2)])
     question = await Assessor(llm, router).make_question(CHUNK, avoid=(Q1["question"],))
     assert question.prompt == Q2["question"]
+
+
+async def test_unmatched_topic_offers_picked_topics_and_click_teaches_it(settings):
+    tutor, _, _ = await setup(settings, [{"topics": [1, 99, "x"]}, Q1])
+    reply = await say(tutor, "kernel mode switch thingy")
+    assert "Did you mean one of these?" in reply[-1].text
+    assert reply[-1].buttons == ["Operating system concepts", "Teach it anyway"]  # invalid picks dropped
+    taught = text_of(await say(tutor, "Operating system concepts"))
+    assert "Operating system concepts" in taught and "📘" in taught
+
+
+def topics_fixture(n=120):
+    from tutor.domain.models import Concept
+
+    return [
+        Concept(f"u/t{i}", "Unit", f"topic {i} " + ("memory paging frames" if i == 42 else "misc")) for i in range(n)
+    ]
+
+
+async def test_semantic_matcher_shortlists_large_syllabi_and_caches_per_user(settings):
+    from tutor.core.concept_matcher import SemanticMatcher
+    from tutor.repositories.sqlite import SQLiteCacheRepository
+
+    router = ModelRouter.from_yaml(settings.model_router_file, "ollama", "small")
+    cache = SQLiteCacheRepository(SQLiteDatabase(settings.sqlite_path))
+    llm = ScriptedLLM([json.dumps({"topics": [1]}), json.dumps({"topics": [1]})])
+    matcher = SemanticMatcher(llm, router, cache)
+    [(_, concept)] = await matcher.suggest("u1", "paging frames", topics_fixture())
+    assert concept.concept_id == "u/t42"  # embedding shortlist put it first; the picker chose #1
+    listing = next(c for c in llm.calls if c[0] == "complete")[2][1].content
+    assert listing.count("\n") < 90  # only the shortlist (80) was sent to the model
+    embeds = sum(c[0] == "embed" for c in llm.calls)  # 120 topics = 2 batches of 64, plus the query
+    await matcher.suggest("u1", "paging frames", topics_fixture())
+    assert sum(c[0] == "embed" for c in llm.calls) == embeds + 1  # second call embeds only the query
+    assert cache.get("embed:" + __import__("hashlib").sha256(b"u2").hexdigest()[:16], "x") is None
+    assert embeds
+
+
+async def test_semantic_matcher_falls_back_to_embeddings_and_rejects_offtopic(settings):
+    from tutor.core.concept_matcher import SemanticMatcher
+    from tutor.repositories.sqlite import SQLiteCacheRepository
+
+    router = ModelRouter.from_yaml(settings.model_router_file, "ollama", "small")
+    cache = SQLiteCacheRepository(SQLiteDatabase(settings.sqlite_path))
+    broken = SemanticMatcher(ScriptedLLM(["not json"]), router, cache)
+    [(score, concept)] = await broken.suggest(
+        "u1", "topic 42 memory paging frames", topics_fixture(10)[:1] + topics_fixture()[42:43]
+    )
+    assert concept.concept_id == "u/t42" and score >= 0.6
+    empty = SemanticMatcher(ScriptedLLM([json.dumps({"topics": []})]), router, cache)
+    assert await empty.suggest("u1", "quantum chromodynamics", topics_fixture(5)) == []
+
+
+async def test_picker_verdict_beats_loose_word_stems(settings):
+    # live regression: 'quantum' shares the stem 'quant' with 'quantitative', so word matching alone would
+    # offer aptitude topics for a physics question; the picker's in_syllabus=false decision must win.
+    from tutor.core.concept_matcher import SemanticMatcher, best_matches
+    from tutor.domain.models import Concept
+    from tutor.repositories.sqlite import SQLiteCacheRepository
+
+    concepts = [Concept("ga/q", "General Aptitude", "data interpretation", "Quantitative aptitude")]
+    assert best_matches("quantum chromodynamics", concepts)  # the loose stem match exists
+    router = ModelRouter.from_yaml(settings.model_router_file, "ollama", "small")
+    cache = SQLiteCacheRepository(SQLiteDatabase(settings.sqlite_path))
+    says_no = SemanticMatcher(ScriptedLLM([json.dumps({"in_syllabus": False, "topics": [1]})]), router, cache)
+    assert await says_no.suggest("u1", "quantum chromodynamics", concepts) == []
+
+
+async def test_off_topic_is_declined_after_the_picker_says_so(settings):
+    tutor, _, _ = await setup(settings, [{"in_syllabus": False, "topics": []}])
+    reply = await say(tutor, "operating photosynthesis")
+    assert "doesn't seem to be in the TCS 514 syllabus scope" in reply[-1].text
+    assert reply[-1].buttons == ["Teach it anyway"]
+
+
+async def test_models_down_falls_back_to_partial_word_matches(settings):
+    down, _, down_llm = await setup(settings, ["not json"])
+
+    async def embed_down(model_id, texts):
+        raise LLMError("ollama is down")
+
+    down_llm.embed = embed_down
+    reply = await say(down, "operating photosynthesis")
+    assert "Did you mean one of these?" in reply[-1].text  # partial word match 'operating' is offered

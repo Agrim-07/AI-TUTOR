@@ -28,6 +28,33 @@ Priority: **P1** = next after the hackathon, **P2** = valuable, **P3** = explora
 | 19 | AWS deployment (Bedrock, Lambda, API Gateway, DynamoDB, S3, Cognito, Amplify) | 2 | P1 | BedrockProvider, DynamoDB repositories, S3 storage (mock-tested in Phase 1) | See the AWS migration guide. |
 | 20 | Fine-tuning on logged traces | 2 | P3 | Trace store | Excludes every user upload and every user response; opt-in only. |
 
+## Named proposals (P-codes; not implemented)
+
+The P-codes are the proposal numbers used in planning (P01–P08 are in Phase 1). They are separate from
+the row numbers in the table above.
+
+| Code | Idea | Phase | Gate (start only when…) | Builds on | Notes |
+|---|---|---|---|---|---|
+| **P16** | **Learning Detective**: explains *why* a learner is stuck (missing prerequisite, a persistent misconception, careless slips or memory decay) and proposes one targeted action | 2 | Grader accuracy improves. Today the eval set scores 11/14 with llama3.2:3b, and a diagnosis built on wrong verdicts would mislead. Target ≥ 90% on a larger eval set first. | Attempt log, misconception records (P01), memory layers (P05), concept prerequisites | Every diagnosis must cite the attempts it is based on (traceable, like layer reasons). Read-only: it suggests and never changes data on its own. |
+| **P17** | **Exam Strategy Architect**: exam-specific strategy covering section order, time budget per question type, attempt/skip rules under negative marking, and a revision mix in the last days | 2 | Planner and PYQ mapper frequencies are stable (after Stage 6). | Planner (`build_plan`), `MarkingPattern` from exam config, PYQ topic frequencies, memory layers | Must use the official marking pattern from the exam config (verified) and label any heuristic as a heuristic. A minimal P04 mock exam feeds it accuracy and timing data. |
+| **P18** | **Curiosity Engine**: captures side questions ("why does X work?") without derailing the plan | 2 (minimal slice is a gated Phase 1 candidate) | **Phase 1 minimal slice** after Stages 6–7 are done and tested. | Learner-request concepts, subject state, knowledge map | The minimal slice is three actions on a side question: **save** (stored as a learner-request item in the active subject), **dismiss**, and **explore and resume** (a short answer, then return to the exact step in the plan). It never pulls in another subject's content. The full version (interest profiles, recommendations) is Phase 2. |
+| **Auth** | **Authentication**: Google and Microsoft sign-in | 2 | Hosted deployment (row 19) | `IdentityResolver` interface (in place), Cognito | OAuth 2.0 / OIDC authorization-code flow with PKCE, preferably through **Amazon Cognito** user pools with Google and Microsoft (Entra ID) as federated identity providers. Server-side sessions (HttpOnly, Secure, SameSite cookies; rotation; idle and absolute timeouts). CSRF protection: an OAuth `state` parameter on login, and CSRF tokens or SameSite on state-changing routes. HTTPS only (HSTS). Rate limiting per user and per IP on login and API routes. Map the IdP `sub` to an internal user id; never use the email as the key. Account linking and data deletion ("delete my account") reuse `delete_user`. |
+
+### How authentication will plug in (already prepared)
+
+- The web channel gets its user id only from an `IdentityResolver`
+  (`src/tutor/channels/web/identity.py`), injected through `create_web_app(..., identity=...)`.
+- The tutor core, repositories and other channels receive only a validated `user_id` string. They never
+  see HTTP, tokens or credentials.
+- Today's `DeviceIdResolver` reads an anonymous per-browser id from the `X-Tutor-Device` header. It
+  isolates data between browsers but **is not authentication**, so it is acceptable only for the local
+  demo on 127.0.0.1.
+- Phase 2 adds an `OidcSessionResolver` that reads the server-side session set after the Cognito
+  callback, plus `/auth/login`, `/auth/callback` and `/auth/logout` routes. Only `tutor.app` changes to
+  wire it in.
+- A test (`test_identity_comes_only_from_the_resolver`) proves that a swapped-in resolver works and that a
+  `user_id` in the request body is ignored.
+
 ## Explicit non-goals for Phase 1
 
 - No automatic cross-subject checks or revision; anything cross-subject is offered, never forced.

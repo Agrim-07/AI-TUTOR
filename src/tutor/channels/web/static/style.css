@@ -60,3 +60,4 @@ body {
 .dl { flex: 1; text-align: center; color: var(--accent); border: 1px dashed #2c4569; border-radius: 8px; padding: 5px; text-decoration: none; font-size: 13px; }
 .dl:hover { border-style: solid; }
 .dl[hidden] { display: none; }
+.hosted-banner { background: #4a2d0a; color: #ffd38f; padding: 6px 16px; font-size: 13px; border-bottom: 1px solid #8a5a1a; }
