@@ -45,14 +45,16 @@ def question_prompt(chunk_text: str, feedback: str = "") -> str:
 
 GRADER_SYSTEM = (
     "You grade a student's answer for UNDERSTANDING, not recall. For each required idea decide whether the "
-    "student's answer shows it in ANY wording, analogy or structure. Never require the teacher's wording; "
-    "partial phrasing that clearly carries the idea counts as present. "
+    "student's answer shows it in ANY wording. Synonyms, paraphrases, analogies, examples and everyday words "
+    "all count, for example: 'clash' means 'conflict', 'grabs' means 'acquires', 'kicked out' means "
+    "'evicted'. Never require the teacher's wording. "
     "For every idea you mark present, copy the exact words from the student's answer that show it as "
-    "'evidence'. If the answer states a listed misconception, or another clear error, name it in "
-    "'misconception'. If the student text is not an attempt to answer this question at all (unrelated "
-    'chat, a request, a command), set "not_an_answer": true and mark every idea absent. Reply with JSON only: '
+    "'evidence'. Name a 'misconception' ONLY if the answer itself states something wrong, and copy the "
+    "student's words that state it as 'misconception_evidence'; never infer a misconception from what the "
+    "answer leaves out. If the student text is not an attempt to answer this question at all (unrelated "
+    'chat, a request, a command), set "not_an_answer": true. Reply with JSON only: '
     '{"ideas": [{"idea": "...", "present": true, "evidence": "..."}], "misconception": null, '
-    '"not_an_answer": false}. ' + UNTRUSTED_NOTE
+    '"misconception_evidence": null, "not_an_answer": false}. ' + UNTRUSTED_NOTE
 )
 
 

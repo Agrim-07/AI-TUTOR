@@ -70,11 +70,22 @@ def build_llm(settings: Settings) -> RoutingProvider:
     ollama = httpx.AsyncClient(base_url=settings.ollama_host, timeout=LLM_TIMEOUT_SECONDS)
     # One gate for every path into this Ollama server (direct and Strands); see llm/ollama_gate.py.
     gate = ModelSwapGate(ollama_unloader(ollama)) if settings.ollama_one_chat_model else None
-    direct = OllamaProvider(ollama, settings.llm_context_tokens, settings.ollama_keep_alive, gate=gate)
+    direct = OllamaProvider(
+        ollama,
+        settings.llm_context_tokens,
+        settings.ollama_keep_alive,
+        gate=gate,
+        max_output_tokens=settings.llm_max_output_tokens,
+    )
     backends: dict[str, LLMProvider] = {"ollama": direct}
     if settings.use_strands and strands_available():
         backends["strands"] = StrandsOllamaProvider(
-            settings.ollama_host, settings.llm_context_tokens, settings.ollama_keep_alive, embedder=direct, gate=gate
+            settings.ollama_host,
+            settings.llm_context_tokens,
+            settings.ollama_keep_alive,
+            embedder=direct,
+            gate=gate,
+            max_output_tokens=settings.llm_max_output_tokens,
         )
     if settings.model_provider is ModelProvider.BEDROCK and bedrock_available():
         # Only here, only when chosen: no AWS session exists until the first call (strands_bedrock_provider).

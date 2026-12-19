@@ -124,6 +124,7 @@ async def test_stream_runs_a_real_strands_agent_with_our_options(monkeypatch, ca
     request = fake.requests[0]
     assert request["model"] == "qwen2.5:3b" and request["keep_alive"] == "30m"
     assert request["options"]["num_ctx"] == 6144 and request["options"]["temperature"] == 0.4
+    assert request["options"]["num_predict"] == 2048  # same cap as the direct path
     assert "format" not in request
     roles = [(m["role"], m["content"]) for m in request["messages"]]
     assert roles == [

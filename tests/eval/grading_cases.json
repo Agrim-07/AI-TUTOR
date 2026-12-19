@@ -119,5 +119,99 @@
         "text": "two processes each hold something the other needs and wait forever, so neither can go on"
       }
     ]
+  },
+  {
+    "id": "race-clash-synonym",
+    "question": "Why do two threads that update a shared counter need synchronization?",
+    "required_ideas": [
+      "the threads can conflict when they access the shared data at the same time",
+      "without coordination an update can be lost and the result is wrong"
+    ],
+    "misconceptions": [
+      "synchronization makes threads run faster"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "If both threads touch the counter together they clash, and one thread's increment can get wiped out, so the final number comes out too small."
+      },
+      {
+        "label": "partly understood",
+        "text": "Because the two threads would clash over the counter."
+      },
+      {
+        "label": "misunderstood",
+        "text": "Synchronization makes the threads run faster by splitting the work between them."
+      }
+    ]
+  },
+  {
+    "id": "paging-paraphrase",
+    "question": "Why does paging avoid external fragmentation?",
+    "required_ideas": [
+      "memory is divided into fixed-size pages and frames",
+      "any free frame can hold any page, so a process does not need contiguous memory"
+    ],
+    "misconceptions": [
+      "paging works by compacting memory"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "Everything is chopped into equal-sized blocks, and a program's blocks can sit in whatever free slots exist anywhere, so no awkward gaps are left between programs."
+      },
+      {
+        "label": "partly understood",
+        "text": "Because all the pieces are the same size."
+      },
+      {
+        "label": "misunderstood",
+        "text": "The OS keeps sliding processes together to close the gaps."
+      }
+    ]
+  },
+  {
+    "id": "cache-everyday-words",
+    "question": "Why does a cache make programs faster?",
+    "required_ideas": [
+      "a cache is a small, fast memory close to the CPU",
+      "programs reuse recently used data, so most accesses are found in the cache"
+    ],
+    "misconceptions": [],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "It's a tiny quick store sitting near the processor, and since code keeps going back to the stuff it just used, most lookups are found there instead of in slow RAM."
+      },
+      {
+        "label": "partly understood",
+        "text": "The cache is quicker than main memory."
+      }
+    ]
+  },
+  {
+    "id": "starvation-paraphrase",
+    "question": "What can go wrong for low-priority processes under strict priority scheduling?",
+    "required_ideas": [
+      "higher-priority processes are always run first",
+      "a low-priority process may wait indefinitely (starvation)"
+    ],
+    "misconceptions": [
+      "low-priority processes are killed"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "The important jobs always jump the queue, so a minor job can be kept waiting forever and never get the CPU."
+      },
+      {
+        "label": "partly understood",
+        "text": "Low-priority ones might never get a turn."
+      },
+      {
+        "label": "misunderstood",
+        "text": "The OS kills low priority processes to free up memory."
+      }
+    ]
   }
 ]

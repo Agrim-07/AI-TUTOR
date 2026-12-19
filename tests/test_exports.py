@@ -17,7 +17,11 @@ from tutor.rendering.pdf import ReportLabRenderer
 CHUNK = "An operating system manages hardware and gives programs services through system calls."
 IDEA = "programs ask the operating system for services"
 Q1 = {"question": "Why do programs use system calls?", "required_ideas": [IDEA], "misconceptions": []}
-BAD = {"ideas": [{"idea": IDEA, "present": False}], "misconception": "thinks programs talk to hardware directly"}
+BAD = {
+    "ideas": [{"idea": IDEA, "present": False}],
+    "misconception": "thinks programs talk to hardware directly",
+    "misconception_evidence": "programs talk to the disk directly",
+}
 CLAIMS = {"claims": ["An operating system manages hardware."]}
 USER = "user_12345"
 COLLEGE = ["yes", "1", "B.Tech CSE sem 5", "TCS 514", "in 20 days", "8+ CGPA", "90", "some basics", "sample"]

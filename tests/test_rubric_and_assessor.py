@@ -8,6 +8,7 @@ from tutor.assessment.rubric import decide_verdict, evidence_in_answer, mastery_
 from tutor.domain.models import CheckQuestion, ConceptRubric, IdeaJudgement, Verdict
 from tutor.llm.json_utils import ModelOutputError, extract_json_object
 from tutor.llm.router import ModelRouter
+from tutor.teaching import prompts
 
 
 @pytest.fixture
@@ -93,3 +94,55 @@ async def test_grade_retries_once_on_bad_json(router):
     good = json.dumps({"ideas": [{"idea": "x", "present": False}], "misconception": None})
     result = await Assessor(ScriptedLLM(["oops", good]), router).grade(QUESTION, "no clue")
     assert result.verdict is Verdict.MISUNDERSTOOD
+
+
+# ------------------------------------------------ item 2: meaning over wording; no invented misconceptions
+
+IDEAS = QUESTION.rubric.required_ideas
+
+
+def ideas(*present_with_evidence):
+    """Model output: one entry per rubric idea; give evidence text for present ones, None for absent."""
+    return [
+        {"idea": idea, "present": ev is not None, "evidence": ev}
+        for idea, ev in zip(IDEAS, present_with_evidence, strict=True)
+    ]
+
+
+async def test_full_credit_is_one_model_call(router):
+    first = {"ideas": ideas("newest change is undone first", "only at the top"), "misconception": None}
+    llm = ScriptedLLM([json.dumps(first)])
+    result = await Assessor(llm, router).grade(QUESTION, "The newest change is undone first, only at the top.")
+    assert result.verdict is Verdict.UNDERSTOOD and len(llm.calls) == 1
+
+
+def test_grader_prompt_asks_for_meaning_not_wording():
+    assert "Synonyms, paraphrases" in prompts.GRADER_SYSTEM and "'clash' means 'conflict'" in prompts.GRADER_SYSTEM
+    assert "misconception_evidence" in prompts.GRADER_SYSTEM
+
+
+async def test_misconception_the_answer_does_not_state_is_dropped(router):
+    # Seen live on llama3.2:3b: "oldest action is undone first" named for an answer saying the opposite.
+    answer = "Because the last thing you did gets undone first."
+    first = {
+        "ideas": ideas("the last thing you did gets undone first", None),
+        "misconception": "oldest action is undone first",
+        "misconception_evidence": "the last thing you did gets undone first",  # same words that earned credit
+    }
+    no_quote = {**first, "misconception_evidence": None}
+    for output in (first, no_quote):
+        llm = ScriptedLLM([json.dumps(output)])
+        result = await Assessor(llm, router).grade(QUESTION, answer)
+        assert result.verdict is Verdict.PARTLY and result.misconception is None
+
+
+async def test_a_stated_misconception_is_kept(router):
+    answer = "A stack is FIFO, so undo removes the newest edit first."
+    first = {
+        "ideas": ideas("undo removes the newest edit first", None),
+        "misconception": "stack is FIFO",
+        "misconception_evidence": "A stack is FIFO",
+    }
+    llm = ScriptedLLM([json.dumps(first)])
+    result = await Assessor(llm, router).grade(QUESTION, answer)
+    assert result.verdict is Verdict.MISUNDERSTOOD and result.misconception == "stack is FIFO"

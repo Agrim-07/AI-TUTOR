@@ -24,6 +24,7 @@ from tutor.app import build_llm, build_router
 from tutor.assessment.assessor import Assessor
 from tutor.config.settings import ModelTier, get_settings
 from tutor.domain.models import CheckQuestion, ConceptRubric
+from tutor.llm.base import LLMError
 from tutor.llm.router import Job, ModelRouter
 
 CASES = Path(__file__).resolve().parents[1] / "tests" / "eval" / "grading_cases.json"
@@ -91,7 +92,7 @@ async def run(tier: str, assessor_model: str | None) -> dict:
     await assessor.grade(warm_q, first["answers"][0]["text"])
     cold_seconds = time.perf_counter() - started
 
-    total = correct = 0
+    total = correct = errors = 0
     latencies: list[float] = []
     for case in cases:
         question = CheckQuestion(
@@ -102,18 +103,23 @@ async def run(tier: str, assessor_model: str | None) -> dict:
         )
         for answer in case["answers"]:
             started = time.perf_counter()
-            result = await assessor.grade(question, answer["text"])
+            try:
+                got = (await assessor.grade(question, answer["text"])).verdict.value
+            except LLMError as exc:  # one failed call is a wrong answer, not the end of the run
+                got, errors = f"ERROR ({exc})", errors + 1
             latencies.append(time.perf_counter() - started)
-            ok = result.verdict.value == answer["label"]
+            ok = got == answer["label"]
             total, correct = total + 1, correct + ok
             print(
                 f"{'OK ' if ok else 'BAD'} {case['id']:<28} expected={answer['label']:<18} "
-                f"got={result.verdict.value:<18} {latencies[-1]:5.1f}s"
+                f"got={got:<18} {latencies[-1]:5.1f}s",
+                flush=True,
             )
     summary = {
         "assessor_model": model,
         "accuracy": f"{correct}/{total}",
         "accuracy_pct": round(100 * correct / total),
+        "model_call_errors": errors,
         "first_call_incl_load_s": round(cold_seconds, 1),
         "median_latency_s": round(statistics.median(latencies), 1),
         "max_latency_s": round(max(latencies), 1),

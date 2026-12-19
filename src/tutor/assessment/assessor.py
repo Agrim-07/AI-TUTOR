@@ -7,7 +7,7 @@ import uuid
 from dataclasses import replace
 
 from tutor.assessment.grounding import fallback_question, grounding_problems
-from tutor.assessment.rubric import decide_verdict, verify_judgements
+from tutor.assessment.rubric import decide_verdict, evidence_in_answer, verify_judgements
 from tutor.domain.models import CheckQuestion, ConceptRubric, GradeResult, IdeaJudgement
 from tutor.llm.base import ChatMessage, LLMProvider, Role
 from tutor.llm.json_utils import ModelOutputError, extract_json_object
@@ -64,16 +64,16 @@ class Assessor:
             ),
         )
         judgements = _align_judgements(rubric.required_ideas, data.get("ideas", []))
-        misconception = data.get("misconception")
-        misconception = str(misconception).strip() if misconception else None
-        verified = verify_judgements(judgements, answer)
+        verified = list(verify_judgements(judgements, answer))
         dropped = [j.idea for j, v in zip(judgements, verified, strict=True) if j.present and not v.present]
         if dropped:
             logger.info("dropped %d 'present' judgements without evidence in the answer", len(dropped))
-        result = decide_verdict(verified, misconception)
-        if data.get("not_an_answer") is True:
-            result = replace(result, attempted=False)
-        return result
+        attempted = data.get("not_an_answer") is not True
+        # No second "re-check" pass for missed paraphrases: on llama3.2:3b it over-credited partial and wrong
+        # answers (13/25 vs 17/25 without it on tests/eval/grading_cases.json; docs/GRADER_COMPARISON.md).
+        misconception = _supported_misconception(data, answer, verified)
+        result = decide_verdict(tuple(verified), misconception)
+        return result if attempted else replace(result, attempted=False)
 
     async def _ask_json(self, system: str, user: str) -> dict:
         model = self._router.model_for(Job.ASSESSMENT)
@@ -104,6 +104,28 @@ def _question_from_json(data: dict) -> CheckQuestion:
             common_misconceptions=tuple(str(m).strip().rstrip(".") for m in data.get("misconceptions", []))[:2],
         ),
     )
+
+
+def _supported_misconception(data: dict, answer: str, judgements: list[IdeaJudgement]) -> str | None:
+    """Keep a named misconception only if the student's own words state it.
+
+    Small models invent misconceptions, even ones the answer contradicts ("oldest action undone first"
+    for "the last thing you did gets undone first"). So the model must quote the answer, the quote must be
+    in the answer, and it must not be the same words that earned credit for a required idea.
+    """
+    name = data.get("misconception")
+    name = str(name).strip() if name else ""
+    if not name or name.lower() in {"none", "null", "n/a"}:
+        return None
+    quote = str(data.get("misconception_evidence") or "").strip()
+    if not evidence_in_answer(quote, answer):
+        logger.info("dropped a misconception the answer does not state")
+        return None
+    credited = [j.evidence for j in judgements if j.present and j.evidence]
+    if any(evidence_in_answer(quote, evidence) and evidence_in_answer(evidence, quote) for evidence in credited):
+        logger.info("dropped a misconception quoted from words that earned credit")
+        return None
+    return name
 
 
 def _align_judgements(required: tuple[str, ...], raw_ideas: list) -> list[IdeaJudgement]:

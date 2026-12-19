@@ -24,6 +24,7 @@ async def test_complete_sends_context_and_json_format():
     assert await provider(handler).complete("m", MSGS, json_mode=True) == "{}"
     assert seen["format"] == "json"
     assert seen["options"]["num_ctx"] == 4096
+    assert seen["options"]["num_predict"] == 2048  # caps runaway generations (JSON-mode whitespace)
     assert seen["stream"] is False
 
 

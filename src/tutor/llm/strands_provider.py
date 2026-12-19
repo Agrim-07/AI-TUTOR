@@ -11,7 +11,7 @@ Privacy and security:
   (Bedrock, via boto3) is never constructed, so no AWS credentials are read (a test enforces this).
 - callback_handler=None: Strands would otherwise print streamed text to stdout.
 - Telemetry: Strands exports traces only if StrandsTelemetry exporters are set up, which we never do.
-- The request options (num_ctx, keep_alive) match OllamaProvider, so Ollama never reloads a model when
+- The request options (num_ctx, num_predict, keep_alive) match OllamaProvider, so Ollama never reloads a model when
   calls alternate between the direct path and Strands.
 """
 
@@ -26,6 +26,7 @@ from typing import Any
 
 from tutor.llm.base import ChatMessage, LLMError, LLMProvider, Role
 from tutor.llm.ollama_gate import ModelSwapGate
+from tutor.llm.ollama_provider import DEFAULT_MAX_OUTPUT_TOKENS
 
 logger = logging.getLogger(__name__)
 
@@ -108,8 +109,10 @@ class StrandsOllamaProvider(StrandsProvider):
         keep_alive: str,
         embedder: LLMProvider,
         gate: ModelSwapGate | None = None,
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
     ) -> None:
         self._host = host
+        self._max_output_tokens = max_output_tokens
         self._context_tokens = context_tokens
         self._keep_alive = keep_alive
         self._embedder = embedder
@@ -134,6 +137,6 @@ class StrandsOllamaProvider(StrandsProvider):
             model_id=model_id,
             temperature=temperature,
             keep_alive=self._keep_alive,
-            options={"num_ctx": self._context_tokens},
+            options={"num_ctx": self._context_tokens, "num_predict": self._max_output_tokens},
             additional_args={"format": "json"} if json_mode else None,
         )

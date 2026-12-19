@@ -16,6 +16,11 @@ from tutor.llm.ollama_gate import ModelSwapGate, Unload
 logger = logging.getLogger(__name__)
 
 
+# A safety valve, far above any real reply here. Without it, JSON mode can make a small model emit
+# whitespace after the closing brace until the whole context is full (minutes per call on a 4 GB GPU).
+DEFAULT_MAX_OUTPUT_TOKENS = 2048
+
+
 class OllamaProvider(LLMProvider):
     """LLMProvider backed by Ollama's /api/chat and /api/embed endpoints.
 
@@ -28,9 +33,11 @@ class OllamaProvider(LLMProvider):
         context_tokens: int,
         keep_alive: str = "30m",
         gate: ModelSwapGate | None = None,
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
     ) -> None:
         self._client = client
         self._context_tokens = context_tokens
+        self._max_output_tokens = max_output_tokens
         self._keep_alive = keep_alive
         self._gate = gate  # shared with the Strands provider: one resident chat model at a time
 
@@ -93,7 +100,11 @@ class OllamaProvider(LLMProvider):
             "messages": [{"role": m.role.value, "content": m.content} for m in messages],
             "stream": stream,
             "keep_alive": self._keep_alive,
-            "options": {"temperature": temperature, "num_ctx": self._context_tokens},
+            "options": {
+                "temperature": temperature,
+                "num_ctx": self._context_tokens,
+                "num_predict": self._max_output_tokens,  # see DEFAULT_MAX_OUTPUT_TOKENS
+            },
         }
 
     async def _post(self, path: str, payload: dict[str, object]) -> httpx.Response:
