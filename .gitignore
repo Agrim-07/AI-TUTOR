@@ -1,0 +1,18 @@
+# secrets
+.env
+*.pem
+# python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+# runtime data (per-user uploads, DB, generated PDFs)
+data/
+logs/
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

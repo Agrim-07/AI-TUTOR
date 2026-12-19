@@ -1,0 +1,5 @@
+# Runtime (Stage 1). Later stages append: fastapi, uvicorn, httpx, strands-agents[ollama],
+# mcp, python-telegram-bot, reportlab, pypdf, rapidocr-onnxruntime, boto3.
+pydantic>=2.7
+pydantic-settings>=2.3
+PyYAML>=6.0

@@ -1,0 +1,51 @@
+# Model router. Jobs map to roles; roles map to model ids per provider and MODEL_TIER.
+# Swapping a model is an edit here. "assessor" and "verifier" are deliberately a
+# different model family from "writer" where the tier allows it.
+jobs:
+  deep_analysis: strong
+  planning: strong
+  solutions: strong
+  verification: verifier
+  teaching: writer
+  routing: fast
+  assessment: assessor
+  guardrail: small
+  embedding: embed
+
+models:
+  ollama:
+    small:            # fits easily in 4 GB VRAM
+      strong: qwen2.5:3b
+      writer: qwen2.5:3b
+      fast: qwen2.5:3b
+      verifier: llama3.2:3b
+      assessor: llama3.2:3b
+      small: llama3.2:3b
+      embed: nomic-embed-text
+    default:          # 7B default; partially offloaded to CPU on a 4 GB GPU
+      strong: qwen2.5:7b
+      writer: qwen2.5:7b
+      fast: qwen2.5:7b
+      verifier: llama3.2:3b
+      assessor: llama3.2:3b
+      small: llama3.2:3b
+      embed: nomic-embed-text
+    quality:          # slower; two 8B families so writer != verifier
+      strong: qwen3:8b
+      writer: qwen2.5:7b
+      fast: qwen2.5:7b
+      verifier: llama3.1:8b
+      assessor: llama3.1:8b
+      small: llama3.2:3b
+      embed: nomic-embed-text
+  bedrock:
+    # Placeholders only: real ids come from BEDROCK_*_MODEL_ID env vars, because
+    # ids may need an inference-profile prefix (global./apac./us.) per account.
+    default:
+      strong: ${BEDROCK_STRONG_MODEL_ID}
+      writer: ${BEDROCK_STRONG_MODEL_ID}
+      fast: ${BEDROCK_FAST_MODEL_ID}
+      verifier: ${BEDROCK_VERIFIER_MODEL_ID}
+      assessor: ${BEDROCK_FAST_MODEL_ID}
+      small: ${BEDROCK_SMALL_MODEL_ID}
+      embed: ${BEDROCK_EMBED_MODEL_ID}

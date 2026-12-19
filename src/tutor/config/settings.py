@@ -1,0 +1,85 @@
+"""Typed settings loaded from environment / .env. Secrets are SecretStr and never logged."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+class ModelProvider(StrEnum):
+    """Which LLMProvider implementation to build."""
+
+    OLLAMA = "ollama"
+    BEDROCK = "bedrock"
+
+
+class ModelTier(StrEnum):
+    """Model size tier for local models."""
+
+    SMALL = "small"
+    DEFAULT = "default"
+    QUALITY = "quality"
+
+
+class RepositoryBackend(StrEnum):
+    """Which repository implementation to build."""
+
+    SQLITE = "sqlite"
+    DYNAMODB = "dynamodb"
+
+
+class Settings(BaseSettings):
+    """All runtime configuration. Defaults run fully offline with Ollama + SQLite."""
+
+    model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    model_provider: ModelProvider = ModelProvider.OLLAMA
+    model_tier: ModelTier = ModelTier.DEFAULT
+    model_router_file: Path = PROJECT_ROOT / "config" / "model_router.yaml"
+    llm_context_tokens: int = Field(default=6144, ge=2048, le=32768)
+
+    ollama_host: str = "http://localhost:11434"
+
+    # Bedrock: region and model ids are separate settings; ids may need a profile prefix.
+    bedrock_region: str = "us-east-1"
+    bedrock_strong_model_id: str = ""
+    bedrock_fast_model_id: str = ""
+    bedrock_verifier_model_id: str = ""
+    bedrock_small_model_id: str = ""
+    bedrock_embed_model_id: str = ""
+    bedrock_guardrail_id: str = ""
+
+    repository_backend: RepositoryBackend = RepositoryBackend.SQLITE
+    sqlite_path: Path = PROJECT_ROOT / "data" / "tutor.db"
+    dynamodb_region: str = "us-east-1"
+    dynamodb_endpoint_url: str | None = None  # e.g. http://localhost:4566 for LocalStack
+    dynamodb_table_prefix: str = "ai_tutor_"
+
+    data_dir: Path = PROJECT_ROOT / "data"
+    web_host: str = "127.0.0.1"
+    web_port: int = Field(default=8000, ge=1, le=65535)
+    telegram_bot_token: SecretStr | None = None
+
+    max_message_chars: int = Field(default=4000, ge=100)
+    max_upload_mb: int = Field(default=25, ge=1)
+    rate_limit_per_minute: int = Field(default=30, ge=1)
+    verified_cache_ttl_days: int = Field(default=30, ge=1)
+    log_level: str = "INFO"
+
+    @field_validator("telegram_bot_token", "dynamodb_endpoint_url", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: object) -> object:
+        """Treat empty .env entries as 'not configured'."""
+        return None if isinstance(value, str) and not value.strip() else value
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Process-wide settings singleton (composition root reads it once)."""
+    return Settings()
