@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     bedrock_small_model_id: str = ""
     bedrock_embed_model_id: str = ""
     bedrock_guardrail_id: str = ""
+    bedrock_guardrail_version: str = "DRAFT"
+    bedrock_max_tokens: int = Field(default=2048, ge=256, le=32000)
 
     # OpenAI-compatible hosted models (OpenAI, Groq, OpenRouter, Together, vLLM, LM Studio, ...).
     # The key comes ONLY from .env; it is a SecretStr so it never appears in logs or reprs.

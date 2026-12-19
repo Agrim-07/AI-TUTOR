@@ -38,6 +38,7 @@ from tutor.llm.ollama_provider import OllamaProvider, ollama_unloader
 from tutor.llm.openai_provider import OpenAICompatibleProvider
 from tutor.llm.router import Job, ModelRouter
 from tutor.llm.routing_provider import RoutingProvider, hosted_jobs
+from tutor.llm.strands_bedrock_provider import StrandsBedrockProvider, bedrock_available
 from tutor.llm.strands_provider import StrandsOllamaProvider, strands_available
 from tutor.logging_setup import configure_logging
 from tutor.profile.flow import ProfileFlow
@@ -75,6 +76,14 @@ def build_llm(settings: Settings) -> RoutingProvider:
         backends["strands"] = StrandsOllamaProvider(
             settings.ollama_host, settings.llm_context_tokens, settings.ollama_keep_alive, embedder=direct, gate=gate
         )
+    if settings.model_provider is ModelProvider.BEDROCK and bedrock_available():
+        # Only here, only when chosen: no AWS session exists until the first call (strands_bedrock_provider).
+        backends["bedrock"] = StrandsBedrockProvider(
+            settings.bedrock_region,
+            max_tokens=settings.bedrock_max_tokens,
+            guardrail_id=settings.bedrock_guardrail_id,
+            guardrail_version=settings.bedrock_guardrail_version,
+        )
     if settings.openai_api_key is not None:
         hosted = httpx.AsyncClient(base_url=settings.openai_base_url, timeout=settings.hosted_timeout_seconds)
         backends["openai"] = OpenAICompatibleProvider(
@@ -84,7 +93,7 @@ def build_llm(settings: Settings) -> RoutingProvider:
     if default not in backends:
         raise RuntimeError(
             f"MODEL_PROVIDER={settings.model_provider.value} is not available: "
-            + ("set OPENAI_API_KEY in .env" if default == "openai" else "Bedrock arrives in Stage 11")
+            + ("set OPENAI_API_KEY in .env" if default == "openai" else "install strands-agents (it brings boto3)")
         )
     return RoutingProvider(default, backends)
 

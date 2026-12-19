@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any
@@ -39,22 +40,19 @@ def strands_available() -> bool:
     return True
 
 
-class StrandsOllamaProvider(LLMProvider):
-    """Chat through Strands Agents; embeddings and warm-up delegate to the direct Ollama provider."""
+class StrandsProvider(LLMProvider, ABC):
+    """Template method: every Strands backend builds an Agent the same way; subclasses supply the model.
 
-    def __init__(
-        self,
-        host: str,
-        context_tokens: int,
-        keep_alive: str,
-        embedder: LLMProvider,
-        gate: ModelSwapGate | None = None,
-    ) -> None:
-        self._host = host
-        self._context_tokens = context_tokens
-        self._keep_alive = keep_alive
-        self._embedder = embedder
-        self._gate = gate  # the same gate as the direct provider: they share one Ollama server
+    OCP: a new Strands model provider (Bedrock, below in strands_bedrock_provider) is one subclass.
+    """
+
+    def _slot(self, model_id: str) -> AbstractAsyncContextManager[None]:
+        """Admission control around one call (none by default)."""
+        return contextlib.nullcontext()
+
+    @abstractmethod
+    def _model(self, model_id: str, temperature: float, json_mode: bool) -> Any:
+        """Return a Strands Model instance for this call."""
 
     async def complete(
         self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2, json_mode: bool = False
@@ -64,7 +62,7 @@ class StrandsOllamaProvider(LLMProvider):
         try:
             async with self._slot(model_id):
                 result = await agent.invoke_async(prompt)
-        except Exception as exc:  # boundary: Strands/ollama raise many types; the core only knows LLMError
+        except Exception as exc:  # boundary: Strands/SDKs raise many types; the core only knows LLMError
             raise LLMError(f"Strands agent call failed: {type(exc).__name__}") from exc
         return str(result).strip()
 
@@ -81,6 +79,42 @@ class StrandsOllamaProvider(LLMProvider):
         except Exception as exc:  # boundary, as above
             raise LLMError(f"Strands agent stream failed: {type(exc).__name__}") from exc
 
+    def _agent(
+        self, model_id: str, messages: Sequence[ChatMessage], temperature: float, json_mode: bool
+    ) -> tuple[Any, str]:
+        from strands import Agent
+
+        system = "\n\n".join(m.content for m in messages if m.role is Role.SYSTEM) or None
+        turns = [m for m in messages if m.role is not Role.SYSTEM]
+        if not turns or turns[-1].role is not Role.USER:
+            raise LLMError("a Strands agent call must end with a user message")
+        agent = Agent(
+            model=self._model(model_id, temperature, json_mode),
+            system_prompt=system,
+            messages=[{"role": m.role.value, "content": [{"text": m.content}]} for m in turns[:-1]],
+            callback_handler=None,
+            context_manager=False,  # no context reduction: our prompts are already sized for the model
+        )
+        return agent, turns[-1].content
+
+
+class StrandsOllamaProvider(StrandsProvider):
+    """Chat through Strands Agents; embeddings and warm-up delegate to the direct Ollama provider."""
+
+    def __init__(
+        self,
+        host: str,
+        context_tokens: int,
+        keep_alive: str,
+        embedder: LLMProvider,
+        gate: ModelSwapGate | None = None,
+    ) -> None:
+        self._host = host
+        self._context_tokens = context_tokens
+        self._keep_alive = keep_alive
+        self._embedder = embedder
+        self._gate = gate  # the same gate as the direct provider: they share one Ollama server
+
     async def embed(self, model_id: str, texts: Sequence[str]) -> list[list[float]]:
         """Strands has no embeddings API; use the direct Ollama provider."""
         return await self._embedder.embed(model_id, texts)
@@ -92,17 +126,10 @@ class StrandsOllamaProvider(LLMProvider):
     def _slot(self, model_id: str) -> AbstractAsyncContextManager[None]:
         return self._gate.use(model_id) if self._gate else contextlib.nullcontext()
 
-    def _agent(
-        self, model_id: str, messages: Sequence[ChatMessage], temperature: float, json_mode: bool
-    ) -> tuple[Any, str]:
-        from strands import Agent
+    def _model(self, model_id: str, temperature: float, json_mode: bool) -> Any:
         from strands.models.ollama import OllamaModel
 
-        system = "\n\n".join(m.content for m in messages if m.role is Role.SYSTEM) or None
-        turns = [m for m in messages if m.role is not Role.SYSTEM]
-        if not turns or turns[-1].role is not Role.USER:
-            raise LLMError("a Strands agent call must end with a user message")
-        model = OllamaModel(
+        return OllamaModel(
             self._host,
             model_id=model_id,
             temperature=temperature,
@@ -110,11 +137,3 @@ class StrandsOllamaProvider(LLMProvider):
             options={"num_ctx": self._context_tokens},
             additional_args={"format": "json"} if json_mode else None,
         )
-        agent = Agent(
-            model=model,
-            system_prompt=system,
-            messages=[{"role": m.role.value, "content": [{"text": m.content}]} for m in turns[:-1]],
-            callback_handler=None,
-            context_manager=False,  # no context reduction: our prompts are already sized for num_ctx
-        )
-        return agent, turns[-1].content

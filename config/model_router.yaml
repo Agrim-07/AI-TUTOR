@@ -54,7 +54,9 @@ models:
   bedrock:
     # Placeholders only: real ids come from BEDROCK_*_MODEL_ID env vars, because
     # ids may need an inference-profile prefix (global./apac./us.) per account.
-    default:
+    # Every job runs as a Strands Agent on Strands' BedrockModel (llm/strands_bedrock_provider.py).
+    # Same ids on every tier, so MODEL_PROVIDER=bedrock is the only switch.
+    small: &bedrock_roles
       strong: ${BEDROCK_STRONG_MODEL_ID}
       writer: ${BEDROCK_STRONG_MODEL_ID}
       fast: ${BEDROCK_FAST_MODEL_ID}
@@ -63,6 +65,8 @@ models:
       small: ${BEDROCK_SMALL_MODEL_ID}
       mapper: ${BEDROCK_STRONG_MODEL_ID}
       embed: ${BEDROCK_EMBED_MODEL_ID}
+    default: *bedrock_roles
+    quality: *bedrock_roles
   openai_compatible:
     # Hosted, all roles. Ids come from OPENAI_*_MODEL_ID in .env. Every tier uses the same ids;
     # to vary by tier, write prefixed ids (openai:...) directly into the ollama tiers above instead.
