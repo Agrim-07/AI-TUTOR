@@ -89,3 +89,13 @@ When the app runs on an EC2 instance (see `deploy/README.md`):
 - These are used only when explicitly configured.
 - Credentials come only from the standard boto3 credential chain. The app never stores them.
 - Bedrock is also a hosted provider, and the same notice applies once it is wired in (Stage 11).
+
+## Guardrails and crisis messages (Stage 9)
+
+- **Crisis messages:** a chat message with crisis language is answered with a caring message and a
+  helpline. Its text is **not stored**, not graded and not sent to any model. Only the name of the
+  rule that fired is logged.
+- **Other blocked messages:** the same applies to blocked prompt-extraction attempts and oversized
+  messages.
+- **Configuration:** the phrase lists and the helpline text are in `config/guardrails.yaml`. Re-check
+  the numbers before a public deployment, and localise them outside India.

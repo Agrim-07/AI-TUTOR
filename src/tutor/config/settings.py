@@ -86,6 +86,8 @@ class Settings(BaseSettings):
     data_dir: Path = PROJECT_ROOT / "data"
     exams_dir: Path = PROJECT_ROOT / "config" / "exams"
     mark_bands_file: Path = PROJECT_ROOT / "config" / "mark_bands.yaml"
+    guardrails_file: Path = PROJECT_ROOT / "config" / "guardrails.yaml"
+    guardrails_enabled: bool = True  # Stage 9 rule checks on every chat turn (crisis, prompt extraction, size)
     ocr_enabled: bool = True  # local RapidOCR for scanned papers and photos
     samples_dir: Path = PROJECT_ROOT / "samples" / "syllabus"
     web_host: str = "127.0.0.1"

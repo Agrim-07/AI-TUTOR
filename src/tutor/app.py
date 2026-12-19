@@ -31,6 +31,7 @@ from tutor.core.teaching_handler import TeachingHandler
 from tutor.core.tutor_service import TutorService
 from tutor.curriculum.exam_config import ExamCatalog
 from tutor.domain.models import utc_now
+from tutor.guardrails.rules import RuleGuardrail
 from tutor.ingestion.topic_extractor import LLMTopicExtractor
 from tutor.llm.base import LLMProvider
 from tutor.llm.ollama_gate import ModelSwapGate
@@ -244,6 +245,7 @@ def _wire(
         pyqs=PYQHandler(pyqs),
         pyq_service=pyqs,
         clock=clock,
+        guardrail=RuleGuardrail.from_yaml(settings.guardrails_file) if settings.guardrails_enabled else None,
     )
 
 

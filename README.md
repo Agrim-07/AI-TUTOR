@@ -130,6 +130,14 @@ flowchart LR
   reserved for a source-backed check.
 - **Memory layers** (A–D) change only on independent evidence: two answers to different questions,
   at least an hour apart. Each change is logged with its reason.
+- **Guardrails (Stage 9, rules only):** every chat message is checked before any model sees it
+  (`config/guardrails.yaml`):
+  - crisis language gets a caring reply with India's Tele-MANAS helpline (14416) instead of
+    tutoring, and is never graded or stored;
+  - attempts to extract the hidden instructions get a plain refusal;
+  - oversized messages are pointed to file upload.
+  Complete replies are also held back if they leak prompt text or secret-shaped strings. The phrase
+  lists miss paraphrases, and streamed lesson text is not checked token by token.
 - **Privacy:** uploads are stored per user and deletable, and are never used for training.
   Uploaded and fetched text is treated as data, never as instructions (see `docs/PRIVACY.md`).
 
@@ -170,7 +178,7 @@ flowchart LR
 - **Not built:**
   - the MCP server (FastMCP);
   - DynamoDB and S3 storage (settings and interfaces exist; SQLite and local files are used);
-  - guardrails beyond untrusted-input handling;
+  - model-based guardrails: Stage 9 is rules only (see below);
   - login (the web app uses an anonymous per-browser id, which is not authentication; the sign-in
     design is in [docs/ROADMAP.md](docs/ROADMAP.md)).
 - **No HTTPS.** Keep the web app on 127.0.0.1, or reach it through an SSH tunnel.

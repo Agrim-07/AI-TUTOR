@@ -8,10 +8,15 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class GuardrailDecision:
-    """Allow or block, with a user-safe reason."""
+    """Allow or block. A block carries the reply to show instead and the rule that fired (for logs)."""
 
     allowed: bool
     reason: str = ""
+    reply: str = ""
+    rule: str = ""
+
+
+ALLOW = GuardrailDecision(True)
 
 
 class Guardrail(ABC):

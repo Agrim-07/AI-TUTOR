@@ -24,6 +24,7 @@ from tutor.core.subject_setup import SubjectSetup
 from tutor.core.syllabus_service import IngestResult, SyllabusService
 from tutor.core.teaching_handler import PHASE_AWAIT_SYLLABUS, PHASE_CHOOSE_TOPIC, TeachingHandler
 from tutor.domain.models import SubjectKind, SubjectRef, UserProfile, UserSettings, utc_now
+from tutor.guardrails.base import ALLOW, Guardrail
 from tutor.ingestion.text_extract import ExtractionError
 from tutor.llm.base import LLMError
 from tutor.llm.json_utils import ModelOutputError
@@ -79,7 +80,9 @@ class TutorService:
         pyqs: PYQHandler,
         pyq_service: PYQService,
         clock: Callable[[], datetime] = utc_now,
+        guardrail: Guardrail | None = None,
     ) -> None:
+        self._guardrail = guardrail
         self._exports = exports
         self._pyqs = pyqs
         self._pyq_service = pyq_service
@@ -106,17 +109,32 @@ class TutorService:
         new_session = session.touch(settings, self._clock())
         self._settings.save(settings)
         text = message.text.strip()
+        decision = self._guardrail.check_input(user_id, text) if self._guardrail else ALLOW
+        if not decision.allowed:  # Stage 9: nothing of this text is stored, graded or sent to a model
+            logger.info("input guardrail fired: %s", decision.rule)
+            yield OutboundReply(decision.reply)
+            return
         try:
             if text.lower() in RESET_COMMANDS:
                 state, profile = {}, UserProfile(user_id=user_id)  # subjects and their history are kept
                 self._profiles.save(profile)
             async for part in self._dispatch(profile, state, settings, text, new_session):
-                yield part
+                yield self._checked(user_id, part)
         except (LLMError, ModelOutputError):
             logger.exception("model failure for user turn")
             yield OutboundReply(SERVICE_ERROR)
         finally:
             self._sessions.store(user_id, state)
+
+    def _checked(self, user_id: str, part: str | OutboundReply) -> str | OutboundReply:
+        """Output guardrail on complete replies (streamed deltas pass through; see guardrails/rules.py)."""
+        if self._guardrail is None or not isinstance(part, OutboundReply):
+            return part
+        decision = self._guardrail.check_output(user_id, part.text)
+        if decision.allowed:
+            return part
+        logger.warning("output guardrail fired: %s", decision.rule)
+        return OutboundReply(decision.reply)
 
     async def upload(self, user_id: str, filename: str, data: bytes) -> AsyncIterator[str | OutboundReply]:
         """The syllabus first; once the subject has one, every upload is a question paper (PYQ)."""
