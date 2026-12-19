@@ -27,6 +27,12 @@ Priority: **P1** = next after the hackathon, **P2** = valuable, **P3** = explora
 | 18 | College-specific PYQ weighting | 2 | P2 | PYQ mapper frequencies, subject scope (institution) | Weight by the user's own institution's papers. |
 | 19 | AWS deployment (Bedrock, Lambda, API Gateway, DynamoDB, S3, Cognito, Amplify) | 2 | P1 | BedrockProvider, DynamoDB repositories, S3 storage (mock-tested in Phase 1) | See the AWS migration guide. |
 | 20 | Fine-tuning on logged traces | 2 | P3 | Trace store | Excludes every user upload and every user response; opt-in only. |
+| 21 | **MCP server (FastMCP)** exposing tutor tools to other agents | 1→roadmap | P1 | Tutor core services, Strands `MCPClient` | Planned for Stage 8; not built by the 20 Dec deadline. |
+| 22 | **Source-backed claim verification** (open textbooks, lecture notes, with citations); the only path to `verified` | 1→roadmap | P1 | Minimal Verifier (cross-check), claims table, `KnowledgeSource` | Today's 3B cross-check flags errors but its corrections can be wrong (docs/VERIFIER.md). |
+| 23 | **DynamoDB and S3 implementations** of the repository and storage interfaces, mock-tested | 1→roadmap | P1 | Repository and storage interfaces, settings | Settings and interfaces exist; SQLite and local files are used everywhere. |
+| 24 | **Model-based guardrails** (paraphrased crisis language, unsafe requests) and checks on streamed lesson text | 1→roadmap | P1 | `Guardrail` chain, rule guardrails (Stage 9), Bedrock Guardrails via `BEDROCK_GUARDRAIL_ID` | Stage 9 is rules only. |
+| 25 | **Grader accuracy to at least 90%** on a larger eval set | 1→roadmap | P1 | Eval set (25 answers), grader comparison | Today 15–16/25 on llama3.2:3b. Try a stronger assessor (Bedrock or bigger GPU), better rubrics, and more cases. |
+| 26 | **Live runs of the mock-tested paths**: a real Telegram bot token, the EC2 deploy kit on a real instance, Bedrock when access is granted | 1→roadmap | P1 | Telegram adapter, deploy/, StrandsBedrockProvider | All mock-tested or syntax-checked only. |
 
 ## Named proposals (P-codes; not implemented)
 

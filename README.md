@@ -20,6 +20,8 @@ You can use it through a web chat or a Telegram bot. Built for AWS Winter Hacks.
   `BedrockModel`. That path is mock-tested only, and no AWS call has been made.
 - The deployment target is one **Amazon EC2** instance (see [Deployed on AWS EC2](#deployed-on-aws-ec2)).
 
+**What works today, what is mock-tested only, and what moved to the roadmap:** [docs/STATUS.md](docs/STATUS.md).
+
 ## Quick start (Windows)
 
 You need **Python 3.11+** and **[Ollama](https://ollama.com/download)**.
