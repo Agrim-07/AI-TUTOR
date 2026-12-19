@@ -19,9 +19,10 @@ class OllamaProvider(LLMProvider):
     DIP: the HTTP client is injected so tests can pass an httpx.MockTransport.
     """
 
-    def __init__(self, client: httpx.AsyncClient, context_tokens: int) -> None:
+    def __init__(self, client: httpx.AsyncClient, context_tokens: int, keep_alive: str = "30m") -> None:
         self._client = client
         self._context_tokens = context_tokens
+        self._keep_alive = keep_alive
 
     async def complete(
         self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2, json_mode: bool = False
@@ -53,6 +54,15 @@ class OllamaProvider(LLMProvider):
         response = await self._post("/api/embed", {"model": model_id, "input": list(texts)})
         return response.json()["embeddings"]
 
+    async def warm_up(self, model_ids: Sequence[str]) -> None:
+        """Load each model into memory (an empty chat request loads without generating)."""
+        for model_id in dict.fromkeys(model_ids):
+            try:
+                await self._post("/api/chat", {"model": model_id, "messages": [], "keep_alive": self._keep_alive})
+                logger.info("warmed up model %s", model_id)
+            except LLMError:
+                logger.warning("could not warm up model %s; is it pulled?", model_id)
+
     def _chat_payload(
         self, model_id: str, messages: Sequence[ChatMessage], temperature: float, *, stream: bool
     ) -> dict[str, object]:
@@ -60,6 +70,7 @@ class OllamaProvider(LLMProvider):
             "model": model_id,
             "messages": [{"role": m.role.value, "content": m.content} for m in messages],
             "stream": stream,
+            "keep_alive": self._keep_alive,
             "options": {"temperature": temperature, "num_ctx": self._context_tokens},
         }
 

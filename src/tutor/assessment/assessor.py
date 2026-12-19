@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 
+from tutor.assessment.grounding import fallback_question, grounding_problems
 from tutor.assessment.rubric import decide_verdict, verify_judgements
 from tutor.domain.models import CheckQuestion, ConceptRubric, GradeResult, IdeaJudgement
 from tutor.llm.base import ChatMessage, LLMProvider, Role
@@ -15,6 +16,7 @@ from tutor.teaching import prompts
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 2
+QUESTION_ATTEMPTS = 3
 
 
 class Assessor:
@@ -25,21 +27,20 @@ class Assessor:
         self._router = router
 
     async def make_question(self, chunk_text: str) -> CheckQuestion:
-        """Generate one check question whose rubric comes only from the chunk."""
-        data = await self._ask_json(prompts.QUESTION_SYSTEM, prompts.question_prompt(chunk_text))
-        ideas = tuple(str(i).strip() for i in data.get("required_ideas", []) if str(i).strip())[:4]
-        question = str(data.get("question", "")).strip()
-        if not question or not ideas:
-            raise ModelOutputError("question or rubric missing")
-        return CheckQuestion(
-            question_id=uuid.uuid4().hex[:12],
-            kind=str(data.get("kind", "short")),
-            prompt=question,
-            rubric=ConceptRubric(
-                required_ideas=ideas,
-                common_misconceptions=tuple(str(m) for m in data.get("misconceptions", []))[:2],
-            ),
-        )
+        """Generate one check question grounded in the chunk; fall back to an explain-it-back question."""
+        feedback = ""
+        for _ in range(QUESTION_ATTEMPTS):
+            try:
+                data = await self._ask_json(prompts.QUESTION_SYSTEM, prompts.question_prompt(chunk_text, feedback))
+                question = _question_from_json(data)
+            except ModelOutputError:
+                continue
+            problems = grounding_problems(question, chunk_text)
+            if not problems:
+                return question
+            logger.info("rejected ungrounded check question: %s", "; ".join(problems))
+            feedback = "Your previous attempt was rejected: " + "; ".join(problems)
+        return fallback_question(uuid.uuid4().hex[:12], chunk_text)
 
     async def grade(self, question: CheckQuestion, answer: str) -> GradeResult:
         """Grade one answer: model judges ideas, code verifies evidence and decides the verdict."""
@@ -53,7 +54,11 @@ class Assessor:
         judgements = _align_judgements(rubric.required_ideas, data.get("ideas", []))
         misconception = data.get("misconception")
         misconception = str(misconception).strip() if misconception else None
-        return decide_verdict(verify_judgements(judgements, answer), misconception)
+        verified = verify_judgements(judgements, answer)
+        dropped = [j.idea for j, v in zip(judgements, verified, strict=True) if j.present and not v.present]
+        if dropped:
+            logger.info("dropped %d 'present' judgements without evidence in the answer", len(dropped))
+        return decide_verdict(verified, misconception)
 
     async def _ask_json(self, system: str, user: str) -> dict:
         model = self._router.model_for(Job.ASSESSMENT)
@@ -67,6 +72,23 @@ class Assessor:
                 last_error = exc
                 logger.warning("assessor returned unparseable JSON; retrying")
         raise ModelOutputError(str(last_error))
+
+
+def _question_from_json(data: dict) -> CheckQuestion:
+    """Validate the model's question JSON and convert it to a CheckQuestion."""
+    ideas = tuple(str(i).strip().rstrip(".") for i in data.get("required_ideas", []) if str(i).strip())[:4]
+    prompt = str(data.get("question", "")).strip()
+    if not prompt or not ideas:
+        raise ModelOutputError("question or rubric missing")
+    return CheckQuestion(
+        question_id=uuid.uuid4().hex[:12],
+        kind=str(data.get("kind", "short")),
+        prompt=prompt,
+        rubric=ConceptRubric(
+            required_ideas=ideas,
+            common_misconceptions=tuple(str(m).strip().rstrip(".") for m in data.get("misconceptions", []))[:2],
+        ),
+    )
 
 
 def _align_judgements(required: tuple[str, ...], raw_ideas: list) -> list[IdeaJudgement]:

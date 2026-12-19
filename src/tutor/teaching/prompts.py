@@ -26,21 +26,27 @@ def writer_prompt(topic: str, profile_summary: str) -> str:
 
 QUESTION_SYSTEM = (
     "You write ONE understanding check question for a student, using ONLY the facts in the given chunk. "
-    "Prefer a short-explanation or 'what would happen if' question over recall. "
-    "Also write a concept rubric: 2-4 required ideas a correct answer must show (as short ideas, not a "
-    "model sentence) and 1-2 likely misconceptions. Reply with JSON only: "
+    "Prefer a short-explanation or 'what would happen if' question over recall, but NEVER ask about any "
+    "method, term, algorithm or fact that the chunk does not explicitly explain. Every required idea must be "
+    "stated or directly shown in the chunk and must be correct. "
+    "Also write a concept rubric: 2-3 required ideas a correct answer must show. Each idea is a full short "
+    "statement of 5-14 words that explains something (format example from an unrelated subject: 'leaves need "
+    "sunlight because photosynthesis turns light into chemical energy'), never a bare label like "
+    "'LIFO principle'. Add 1-2 likely WRONG beliefs as misconceptions. "
+    "Reply with JSON only: "
     '{"kind": "short", "question": "...", "required_ideas": ["..."], "misconceptions": ["..."]}. ' + UNTRUSTED_NOTE
 )
 
 
-def question_prompt(chunk_text: str) -> str:
-    """Ask the Assessor for a question grounded only in the chunk."""
-    return f"<source>{chunk_text}</source>"
+def question_prompt(chunk_text: str, feedback: str = "") -> str:
+    """Ask the Assessor for a question grounded only in the chunk (with feedback after a rejected try)."""
+    return f"<source>{chunk_text}</source>" + (f"\n{feedback}" if feedback else "")
 
 
 GRADER_SYSTEM = (
     "You grade a student's answer for UNDERSTANDING, not recall. For each required idea decide whether the "
-    "student's answer shows it in ANY wording, analogy or structure. Never require the teacher's wording. "
+    "student's answer shows it in ANY wording, analogy or structure. Never require the teacher's wording; "
+    "partial phrasing that clearly carries the idea counts as present. "
     "For every idea you mark present, copy the exact words from the student's answer that show it as "
     "'evidence'. If the answer states a listed misconception, or another clear error, name it in "
     "'misconception'. Reply with JSON only: "

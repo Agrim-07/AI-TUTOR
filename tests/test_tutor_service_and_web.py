@@ -9,10 +9,14 @@ from tutor.channels.web.server import create_web_app
 from tutor.llm.base import LLMError
 
 QUESTION_JSON = json.dumps(
-    {"question": "Why does undo use a stack?", "required_ideas": ["most recent first"], "misconceptions": []}
+    {
+        "question": "Why does undo use a stack?",
+        "required_ideas": ["the most recent change goes first"],
+        "misconceptions": [],
+    }
 )
 GRADE_JSON = json.dumps(
-    {"ideas": [{"idea": "most recent first", "present": True, "evidence": "latest change goes first"}]}
+    {"ideas": [{"idea": "the most recent change goes first", "present": True, "evidence": "latest change goes first"}]}
 )
 PROFILE = ["yes", "2", "GATE CSE", "in 2 days", "pass", "120"]
 
@@ -26,7 +30,9 @@ def texts(parts):
 
 
 async def test_profile_then_chunk_then_understanding_check(settings):
-    llm = ScriptedLLM([QUESTION_JSON, GRADE_JSON], stream_text="A stack is last in first out.")
+    llm = ScriptedLLM(
+        [QUESTION_JSON, GRADE_JSON], stream_text="A stack is last in first out: the most recent change goes first."
+    )
     tutor = build_tutor(settings, llm=llm)
     assert "18 or older" in texts(await collect(tutor, "user_12345", ""))
     for answer in PROFILE:

@@ -48,3 +48,6 @@ class LLMProvider(ABC):
     @abstractmethod
     async def embed(self, model_id: str, texts: Sequence[str]) -> list[list[float]]:
         """Return one embedding vector per input text."""
+
+    async def warm_up(self, model_ids: Sequence[str]) -> None:  # noqa: B027 - optional hook, no-op by default
+        """Preload models so the first user turn is fast. Providers without a load step keep this no-op."""

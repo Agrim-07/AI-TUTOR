@@ -1,0 +1,45 @@
+[
+  {
+    "id": "stack-empty-pop",
+    "question": "What would happen if you try to pop an element from an empty stack?",
+    "required_ideas": [
+      "there is no top element to remove when the stack is empty",
+      "the pop fails or reports an error (underflow) instead of returning an element"
+    ],
+    "misconceptions": ["popping an empty stack returns the bottom element"],
+    "answers": [
+      {"label": "understood", "text": "There's nothing on top to take, like reaching for a plate when the pile is empty, so the operation fails with an underflow error."},
+      {"label": "understood", "text": "Stack underflow: since no item exists at the top, pop can't give anything back and raises an error."},
+      {"label": "partly understood", "text": "The stack has no items in it so there is nothing there."},
+      {"label": "misunderstood", "text": "It returns the bottom element of the stack instead."}
+    ]
+  },
+  {
+    "id": "fcfs-waiting",
+    "question": "Under FCFS, why can a short process that arrives last wait a long time?",
+    "required_ideas": [
+      "FCFS runs processes strictly in order of arrival",
+      "a later process must wait for all earlier processes to finish"
+    ],
+    "misconceptions": ["FCFS runs the shortest job first"],
+    "answers": [
+      {"label": "understood", "text": "It's like a queue at a ticket counter: whoever came first is served first, so the late short job waits behind everyone who arrived before it, however long they take."},
+      {"label": "partly understood", "text": "Because it arrived last, so it is at the back of the line."},
+      {"label": "misunderstood", "text": "It doesn't wait long, FCFS picks the shortest process first."}
+    ]
+  },
+  {
+    "id": "lifo-undo",
+    "question": "Why is a stack a good fit for an undo feature?",
+    "required_ideas": [
+      "the most recent action is the first one undone",
+      "actions are added and removed only from one end (the top)"
+    ],
+    "misconceptions": ["the oldest action is undone first"],
+    "answers": [
+      {"label": "understood", "text": "Undo should reverse whatever you did last, and a stack hands back the newest item first since you only push and pop at the top."},
+      {"label": "partly understood", "text": "Because the last thing you did gets undone first."},
+      {"label": "misunderstood", "text": "A stack keeps actions in order so undo removes your first action first."}
+    ]
+  }
+]

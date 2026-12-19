@@ -22,7 +22,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "RUF", "D"]
-ignore = ["D203", "D213", "D105", "D107"]
+ignore = ["D203", "D213", "D105", "D107", "SIM905"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D"]

@@ -188,8 +188,9 @@ def format_feedback(result: GradeResult) -> str:
     for judgement in result.judgements:
         if judgement.present:
             lines.append(f'✓ {judgement.idea} — you said: "{judgement.evidence}"')
-    if result.verdict is Verdict.PARTLY:
-        lines.append("Missing: " + "; ".join(result.missing_ideas))
+    if result.missing_ideas:
+        label = "Not yet shown" if result.verdict is Verdict.PARTLY else "Key ideas to revisit"
+        lines.append(label + ":\n" + "\n".join(f"- {idea}" for idea in result.missing_ideas))
     if result.misconception:
         lines.append(f"Misconception to fix: {result.misconception}")
     return "\n".join(lines)
@@ -209,6 +210,6 @@ def _question_from_state(data: dict[str, Any]) -> CheckQuestion:
 def _grade_trace(result: GradeResult) -> dict[str, Any]:
     return {
         "verdict": result.verdict.value,
-        "ideas": [{"idea": j.idea, "present": j.present} for j in result.judgements],
+        "ideas": [{"idea": j.idea, "present": j.present, "evidence": j.evidence} for j in result.judgements],
         "misconception": result.misconception,
     }

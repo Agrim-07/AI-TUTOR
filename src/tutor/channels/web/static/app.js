@@ -38,7 +38,12 @@ function addButtons(bubble, labels) {
   bubble.appendChild(row);
 }
 
+function clearThinking(ctx) {
+  if (ctx.thinking) { ctx.thinking.remove(); ctx.thinking = null; }
+}
+
 function handleEvent(event, ctx) {
+  clearThinking(ctx);
   if (event.type === "delta") {
     if (!ctx.streaming) ctx.streaming = addBubble("tutor streaming", "");
     ctx.streaming.textContent += event.text;
@@ -54,7 +59,7 @@ function handleEvent(event, ctx) {
 async function send(text) {
   if (text) addBubble("me", text);
   sendButton.disabled = true;
-  const ctx = { streaming: null };
+  const ctx = { streaming: null, thinking: text ? addBubble("tutor thinking", "Thinking… (local model; the first reply can take up to a minute)") : null };
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
@@ -83,6 +88,7 @@ async function send(text) {
   } catch (err) {
     addBubble("tutor", "Connection problem. Is the tutor still running?");
   } finally {
+    clearThinking(ctx);
     sendButton.disabled = false;
     input.focus();
   }

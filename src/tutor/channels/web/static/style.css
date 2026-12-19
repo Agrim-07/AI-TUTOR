@@ -33,3 +33,4 @@ body {
   background: #0d1726; color: var(--ink); font: inherit;
 }
 .composer button:disabled { opacity: .5; cursor: wait; }
+.msg.thinking { color: var(--muted); font-style: italic; }

@@ -54,9 +54,21 @@ def test_extract_json_handles_prose_and_escaped_quotes():
 
 
 async def test_assessor_uses_a_different_model_from_writer(router):
-    llm = ScriptedLLM([json.dumps({"question": "Q?", "required_ideas": ["i1", "i2"], "misconceptions": ["m"]})])
-    question = await Assessor(llm, router).make_question("chunk text")
-    assert question.rubric.required_ideas == ("i1", "i2")
+    llm = ScriptedLLM(
+        [
+            json.dumps(
+                {
+                    "question": "Q?",
+                    "required_ideas": ["the alpha concept explains growth", "the beta concept explains decay"],
+                    "misconceptions": ["m"],
+                }
+            )
+        ]
+    )
+    question = await Assessor(llm, router).make_question(
+        "The alpha concept explains growth and the beta concept explains decay."
+    )
+    assert question.rubric.required_ideas == ("the alpha concept explains growth", "the beta concept explains decay")
     assert llm.calls[0][1] == "llama3.2:3b"
 
 

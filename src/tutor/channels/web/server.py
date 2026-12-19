@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -52,9 +54,19 @@ async def _event_stream(tutor: TutorPort, message: InboundMessage) -> AsyncItera
     yield _sse({"type": "done"})
 
 
-def create_web_app(tutor: TutorPort, max_message_chars: int) -> FastAPI:
+def create_web_app(
+    tutor: TutorPort, max_message_chars: int, on_startup: Callable[[], Awaitable[None]] | None = None
+) -> FastAPI:
     """Build the FastAPI app around an already-wired tutor (composition happens in tutor.app)."""
-    app = FastAPI(title="AI Study Tutor", docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        task = asyncio.create_task(on_startup()) if on_startup else None  # never block startup on warm-up
+        yield
+        if task and not task.done():
+            task.cancel()
+
+    app = FastAPI(title="AI Study Tutor", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/")

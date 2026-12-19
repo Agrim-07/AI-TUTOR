@@ -14,7 +14,7 @@ from tutor.config.settings import Settings, get_settings
 from tutor.core.tutor_service import TutorService
 from tutor.llm.base import LLMProvider
 from tutor.llm.ollama_provider import OllamaProvider
-from tutor.llm.router import ModelRouter
+from tutor.llm.router import Job, ModelRouter
 from tutor.logging_setup import configure_logging
 from tutor.profile.flow import ProfileFlow
 from tutor.repositories.sqlite import (
@@ -34,7 +34,7 @@ LLM_TIMEOUT_SECONDS = 300.0
 def build_llm(settings: Settings) -> LLMProvider:
     """Create the configured LLM provider (Bedrock is added in Stage 11)."""
     client = httpx.AsyncClient(base_url=settings.ollama_host, timeout=LLM_TIMEOUT_SECONDS)
-    return OllamaProvider(client, settings.llm_context_tokens)
+    return OllamaProvider(client, settings.llm_context_tokens, settings.ollama_keep_alive)
 
 
 def build_router(settings: Settings) -> ModelRouter:
@@ -53,9 +53,12 @@ def build_router(settings: Settings) -> ModelRouter:
 
 def build_tutor(settings: Settings, llm: LLMProvider | None = None) -> TutorService:
     """Wire the tutor core from settings; ``llm`` can be injected (tests)."""
-    db = SQLiteDatabase(settings.sqlite_path)
     llm = llm or build_llm(settings)
-    router = build_router(settings)
+    return _wire(settings, llm, build_router(settings))
+
+
+def _wire(settings: Settings, llm: LLMProvider, router: ModelRouter) -> TutorService:
+    db = SQLiteDatabase(settings.sqlite_path)
     return TutorService(
         profiles=SQLiteProfileRepository(db),
         sessions=SQLiteSessionStateRepository(db),
@@ -68,10 +71,14 @@ def build_tutor(settings: Settings, llm: LLMProvider | None = None) -> TutorServ
 
 
 def create_app() -> FastAPI:
-    """ASGI factory used by uvicorn."""
+    """ASGI factory used by uvicorn; warms up the chat models in the background at startup."""
     settings = get_settings()
     configure_logging(settings.log_level)
-    return create_web_app(build_tutor(settings), settings.max_message_chars)
+    llm, router = build_llm(settings), build_router(settings)
+    warm = [router.model_for(Job.TEACHING), router.model_for(Job.ASSESSMENT)]
+    return create_web_app(
+        _wire(settings, llm, router), settings.max_message_chars, on_startup=lambda: llm.warm_up(warm)
+    )
 
 
 def main() -> None:
