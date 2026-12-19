@@ -22,7 +22,8 @@ EXPORT_COMMANDS = {
 HELP_TEXT = (
     "Chat normally to study. Send a PDF, text file or photo to upload a syllabus or question paper.\n"
     "/notes, /qa, /pyq, /solutions: download your PDFs for the active subject\n"
-    "/help: what I can do"
+    "/help: what I can do\n"
+    "/whoami: your Telegram user id (for the bot owner's allowlist)"
 )
 
 

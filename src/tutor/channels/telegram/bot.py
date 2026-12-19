@@ -25,7 +25,7 @@ from tutor.channels.base import ChannelAdapter, TutorPort
 from tutor.channels.telegram.bridge import EXPORT_COMMANDS, HELP_TEXT, ChatMessage, TelegramBridge
 
 logger = logging.getLogger(__name__)
-NOT_ALLOWED = "Sorry, this tutor bot is private. Ask its owner to add your Telegram user id."
+NOT_ALLOWED = "Sorry, this tutor bot is private. Ask its owner to add your Telegram user id: {user_id}"
 
 
 class TelegramAdapter(ChannelAdapter):
@@ -37,6 +37,7 @@ class TelegramAdapter(ChannelAdapter):
         self._app = Application.builder().token(token).build()
         self._app.add_handler(CommandHandler("start", self._on_start))
         self._app.add_handler(CommandHandler("help", self._on_help))
+        self._app.add_handler(CommandHandler("whoami", self._on_whoami))
         self._app.add_handler(CommandHandler(list(EXPORT_COMMANDS), self._on_export))
         self._app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO, self._on_file))
         self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_text))
@@ -66,6 +67,11 @@ class TelegramAdapter(ChannelAdapter):
     async def _on_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._guard(update, context):
             await update.effective_message.reply_text(HELP_TEXT)
+
+    async def _on_whoami(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        # Works for everyone (no allowlist check): the owner needs this id for TELEGRAM_ALLOWED_USER_IDS.
+        if update.effective_user and update.effective_message:
+            await update.effective_message.reply_text(f"Your Telegram user id: {update.effective_user.id}")
 
     async def _on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._guard(update, context):
@@ -109,7 +115,7 @@ class TelegramAdapter(ChannelAdapter):
         if user is None or update.effective_message is None:
             return False
         if not self._bridge.is_allowed(user.id):
-            await update.effective_message.reply_text(NOT_ALLOWED)
+            await update.effective_message.reply_text(NOT_ALLOWED.format(user_id=user.id))
             return False
         await context.bot.send_chat_action(update.effective_chat.id, ChatAction.TYPING)
         return True

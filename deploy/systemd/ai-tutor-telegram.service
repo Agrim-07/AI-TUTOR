@@ -1,0 +1,39 @@
+# AI Study Tutor: Telegram bot (long polling: outbound only, no inbound port).
+# Same code, database and models as the web app, in its own process.
+# Installed by deploy/setup.sh; enabled only when TELEGRAM_BOT_TOKEN is set in /opt/ai-tutor/.env.
+[Unit]
+Description=AI Study Tutor Telegram bot
+After=network-online.target ollama.service
+Wants=network-online.target ollama.service
+
+[Service]
+Type=simple
+User=tutor
+Group=tutor
+WorkingDirectory=/opt/ai-tutor
+ExecStart=/opt/ai-tutor/.venv/bin/python -m tutor.channels.telegram
+Restart=on-failure
+RestartSec=10
+# 78 = configuration error (no token, bad allowlist): stay stopped instead of restart-looping.
+RestartPreventExitStatus=78
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Libraries that cache under $HOME write inside data/ (the only writable path).
+Environment=HOME=/opt/ai-tutor/data/.home
+Environment=XDG_CACHE_HOME=/opt/ai-tutor/data/.home/.cache
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/ai-tutor/data
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

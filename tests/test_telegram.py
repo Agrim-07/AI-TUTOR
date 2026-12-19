@@ -117,7 +117,10 @@ async def test_allowlist_refuses_strangers_without_touching_the_tutor():
     tutor = FakeTutor()
     update = fake_update("hi", user_id=7)
     await adapter_for(tutor, allowed=frozenset({42}))._on_text(update, fake_context())
-    assert tutor.messages == [] and sent_texts(update) == [NOT_ALLOWED]
+    assert tutor.messages == [] and sent_texts(update) == [NOT_ALLOWED.format(user_id=7)]
+    update = fake_update("/whoami", user_id=7)
+    await adapter_for(tutor, allowed=frozenset({42}))._on_whoami(update, fake_context())
+    assert sent_texts(update) == ["Your Telegram user id: 7"]  # strangers can still learn their own id
 
 
 async def test_documents_and_photos_take_the_upload_path():
