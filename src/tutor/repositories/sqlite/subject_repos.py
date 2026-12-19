@@ -18,6 +18,11 @@ from tutor.domain.models import (
     MemoryLayer,
     MisconceptionRecord,
     ProgressStatus,
+    PYQMatch,
+    PYQPaper,
+    PYQSolution,
+    PYQStatus,
+    PYQuestion,
     ReviewItem,
     SubjectRef,
     Verdict,
@@ -31,6 +36,7 @@ from tutor.repositories.base import (
     LessonRepository,
     MasteryRepository,
     MisconceptionRepository,
+    PYQRepository,
     ReviewRepository,
     SubjectStateRepository,
 )
@@ -424,3 +430,123 @@ class SQLiteClaimRepository(_Scoped, ClaimRepository):
             Claim(ref, cid, lid, text, model, ClaimStatus(st), datetime.fromisoformat(created), claim_id)
             for claim_id, cid, lid, text, model, st, created in rows
         ]
+
+
+class SQLitePYQRepository(_Scoped, PYQRepository):
+    """Question papers, questions and solutions; every query is scoped to one subject."""
+
+    _Q_COLUMNS = "id, paper_id, number, text, marks, status, match, concept_id, reason, group_id"
+
+    def add_paper(self, paper: PYQPaper, questions: list[PYQuestion]) -> int:
+        """Store a paper and its questions in one transaction."""
+        with self._db.connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO pyq_papers (user_id, subject_code, scope, filename, source_code, exam, year, used_ocr,"
+                " created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    *_key(paper.subject),
+                    paper.filename,
+                    paper.source_code,
+                    paper.exam,
+                    paper.year,
+                    int(paper.used_ocr),
+                    paper.created_at.isoformat(),
+                ),
+            )
+            paper_id = int(cursor.lastrowid)
+            conn.executemany(
+                "INSERT INTO pyq_questions (user_id, subject_code, scope, paper_id, number, text, marks, status,"
+                " match, concept_id, reason, group_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (
+                        *_key(paper.subject),
+                        paper_id,
+                        q.number,
+                        q.text,
+                        q.marks,
+                        q.status.value,
+                        q.match.value,
+                        q.concept_id,
+                        q.reason,
+                        q.group_id,
+                    )
+                    for q in questions
+                ],
+            )
+        return paper_id
+
+    def papers(self, ref: SubjectRef) -> list[PYQPaper]:
+        """Papers, oldest first."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, filename, source_code, exam, year, used_ocr, created_at FROM pyq_papers"
+                f" WHERE {SCOPED} ORDER BY id",
+                _key(ref),
+            ).fetchall()
+        return [
+            PYQPaper(ref, name, code, exam, year, bool(ocr), datetime.fromisoformat(created), pid)
+            for pid, name, code, exam, year, ocr, created in rows
+        ]
+
+    def questions(self, ref: SubjectRef) -> list[PYQuestion]:
+        """Questions in upload order."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT {self._Q_COLUMNS} FROM pyq_questions WHERE {SCOPED} ORDER BY id", _key(ref)
+            ).fetchall()
+        return [
+            PYQuestion(ref, paper, number, text, marks, PYQStatus(status), PYQMatch(match), concept, reason, group, qid)
+            for qid, paper, number, text, marks, status, match, concept, reason, group in rows
+        ]
+
+    def update(self, question: PYQuestion) -> None:
+        """Save text, marks, review state and mapping of one question."""
+        with self._db.connect() as conn:
+            conn.execute(
+                "UPDATE pyq_questions SET text = ?, marks = ?, status = ?, match = ?, concept_id = ?, reason = ?,"
+                f" group_id = ? WHERE {SCOPED} AND id = ?",
+                (
+                    question.text,
+                    question.marks,
+                    question.status.value,
+                    question.match.value,
+                    question.concept_id,
+                    question.reason,
+                    question.group_id,
+                    *_key(question.subject),
+                    question.question_id,
+                ),
+            )
+
+    def delete_question(self, ref: SubjectRef, question_id: int) -> bool:
+        """Remove one question of this subject."""
+        with self._db.connect() as conn:
+            cursor = conn.execute(f"DELETE FROM pyq_questions WHERE {SCOPED} AND id = ?", (*_key(ref), question_id))
+        return cursor.rowcount > 0
+
+    def save_solution(self, solution: PYQSolution) -> None:
+        """Insert or replace the solution of one group."""
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO pyq_solutions (user_id, subject_code, scope, group_id, marks, content,"
+                " model_id, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    *_key(solution.subject),
+                    solution.group_id,
+                    solution.marks,
+                    solution.content,
+                    solution.model_id,
+                    solution.created_at.isoformat(),
+                ),
+            )
+
+    def solutions(self, ref: SubjectRef) -> dict[tuple[int, int], PYQSolution]:
+        """Solutions by (group id, marks)."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT group_id, marks, content, model_id, created_at FROM pyq_solutions WHERE {SCOPED}", _key(ref)
+            ).fetchall()
+        return {
+            (group, marks): PYQSolution(ref, group, marks, content, model, datetime.fromisoformat(created))
+            for group, marks, content, model, created in rows
+        }

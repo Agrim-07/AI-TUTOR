@@ -349,6 +349,7 @@ class LessonKind(StrEnum):
 
     TEACH = "teach"
     GAP = "gap re-teach"
+    SOLUTION = "pyq solution"  # stored so its claims reach the Verifier; never printed in the notes PDF
 
 
 @dataclass(frozen=True)
@@ -376,3 +377,70 @@ class Claim:
     status: ClaimStatus = ClaimStatus.UNVERIFIED
     created_at: datetime = field(default_factory=utc_now)
     claim_id: int | None = None
+
+
+# ---------------------------------------------------------------- PYQ mapper (Stage 6)
+
+
+class PYQStatus(StrEnum):
+    """Review state of an extracted question: the learner checks extraction before mapping."""
+
+    EXTRACTED = "extracted"
+    CONFIRMED = "confirmed"
+
+
+class PYQMatch(StrEnum):
+    """Whether a question falls within the TARGET subject's scope (the only criterion)."""
+
+    PENDING = "pending"
+    IN_SCOPE = "in_scope"
+    NOT_IN_SYLLABUS = "not_in_syllabus"
+
+
+@dataclass(frozen=True)
+class PYQPaper:
+    """One uploaded question paper (from ANY subject code), stored under the target subject."""
+
+    subject: SubjectRef
+    filename: str
+    source_code: str = ""
+    exam: str = ""
+    year: int | None = None
+    used_ocr: bool = False
+    created_at: datetime = field(default_factory=utc_now)
+    paper_id: int | None = None
+
+    @property
+    def tag(self) -> str:
+        """Source tag shown next to every question, e.g. 'TCS 514 · 2023'."""
+        parts = [p for p in (self.exam, self.source_code, str(self.year) if self.year else "") if p]
+        return " · ".join(parts) or self.filename
+
+
+@dataclass(frozen=True)
+class PYQuestion:
+    """One question from a paper, with its mapping onto the target syllabus."""
+
+    subject: SubjectRef
+    paper_id: int
+    number: str
+    text: str
+    marks: int | None = None
+    status: PYQStatus = PYQStatus.EXTRACTED
+    match: PYQMatch = PYQMatch.PENDING
+    concept_id: str | None = None
+    reason: str = ""
+    group_id: int | None = None
+    question_id: int | None = None
+
+
+@dataclass(frozen=True)
+class PYQSolution:
+    """A marks-aware model answer for one de-duplicated question group (AI-generated, unverified)."""
+
+    subject: SubjectRef
+    group_id: int
+    marks: int
+    content: str
+    model_id: str
+    created_at: datetime = field(default_factory=utc_now)

@@ -1,0 +1,23 @@
+Demo Institute of Technology (sample paper written for the demo; not a real examination)
+End Semester Examination, December 2023
+B.Tech CSE, Semester V
+Subject Code: TCS 514        Subject: Operating Systems
+Time: 3 Hours                                   Max Marks: 100
+Note: Attempt all questions. Marks are indicated against each question.
+
+SECTION A (Each question carries 2 marks)
+Q1. Define a process control block and list any two of its fields.
+Q2. What is a context switch?
+Q3. Differentiate between user-level threads and kernel-level threads.
+Q4. What is thrashing?
+
+SECTION B
+Q5. Attempt any two parts.
+(a) Explain the critical section problem and the three requirements a solution must satisfy. [5]
+(b) Explain the banker's algorithm for deadlock avoidance with a suitable example. [5]
+(c) Compare FCFS and round robin scheduling using a Gantt chart for three processes. [5]
+
+SECTION C
+Q6. Explain paging with a neat diagram. How does a TLB speed up address translation? (10 marks)
+Q7. Explain the LRU and optimal page replacement algorithms and compute page faults for the reference string 7 0 1 2 0 3 0 4 with three frames. (10 marks)
+Q8. Explain normalization up to BCNF with an example relation. (10 marks)

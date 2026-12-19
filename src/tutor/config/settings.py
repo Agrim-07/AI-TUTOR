@@ -77,6 +77,8 @@ class Settings(BaseSettings):
 
     data_dir: Path = PROJECT_ROOT / "data"
     exams_dir: Path = PROJECT_ROOT / "config" / "exams"
+    mark_bands_file: Path = PROJECT_ROOT / "config" / "mark_bands.yaml"
+    ocr_enabled: bool = True  # local RapidOCR for scanned papers and photos
     samples_dir: Path = PROJECT_ROOT / "samples" / "syllabus"
     web_host: str = "127.0.0.1"
     web_port: int = Field(default=8000, ge=1, le=65535)

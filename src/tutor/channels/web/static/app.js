@@ -127,7 +127,7 @@ function uploadFile(file) {
   addBubble("me", "📎 " + file.name);
   const form = new FormData();
   form.append("file", file);
-  return post("/api/upload", { method: "POST", body: form, headers: identityHeaders() }, "Reading your syllabus…");
+  return post("/api/upload", { method: "POST", body: form, headers: identityHeaders() }, "Reading your file…");
 }
 
 function el(tag, cls, text) {
@@ -188,11 +188,16 @@ async function refreshPanel() {
     const view = await res.json();
     document.getElementById("subject-badge").textContent = view.active || "";
     document.getElementById("analysis").textContent = view.active ? "Deep analysis: " + (view.analysis || "none") : "";
-    for (const kind of ["notes", "qa"]) {
+    const pyq = view.pyq || {};
+    for (const kind of ["notes", "qa", "pyq", "solutions"]) {
       const link = document.getElementById("dl-" + kind);
-      link.hidden = !view.active;
+      link.hidden = !view.active || ((kind === "pyq" || kind === "solutions") && !pyq.in_scope);
       link.dataset.kind = kind;
     }
+    document.getElementById("pyq-status").textContent = pyq.papers
+      ? `PYQs: ${pyq.papers} paper(s), ${pyq.in_scope} in syllabus, ${pyq.not_in_syllabus} not, `
+        + `${pyq.to_review} to review · mapping ${(pyq.mapping || {}).status || "none"} · ${pyq.solved} solved`
+      : "";
     renderMap(view.map);
     renderPlan(view.plan);
   } catch (err) { /* panel is optional */ }
@@ -206,7 +211,7 @@ for (const tab of document.querySelectorAll(".tabs button")) {
   });
 }
 
-for (const kind of ["notes", "qa"]) {
+for (const kind of ["notes", "qa", "pyq", "solutions"]) {
   document.getElementById("dl-" + kind).addEventListener("click", (e) => { e.preventDefault(); download(kind); });
 }
 

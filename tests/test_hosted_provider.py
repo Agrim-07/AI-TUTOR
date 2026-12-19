@@ -11,6 +11,7 @@ from tutor.app import build_llm, build_router, hosted_job_report
 from tutor.config.settings import ModelProvider
 from tutor.llm.base import ChatMessage, LLMError, Role
 from tutor.llm.openai_provider import OpenAICompatibleProvider
+from tutor.llm.router import Job
 from tutor.llm.routing_provider import RoutingProvider, hosted_jobs, split_model_id
 
 KEY = "sk-test-not-a-real-key-123"
@@ -123,7 +124,7 @@ def test_hosted_provider_needs_key_and_model_ids(settings):
         build_router(keyed)  # model ids not configured yet
     ids = {f"openai_{r}_model_id": f"m-{r}" for r in ("strong", "fast", "verifier", "small", "embed")}
     report = hosted_job_report(keyed.model_copy(update=ids), build_router(keyed.model_copy(update=ids)))
-    assert report["assessment"] == "openai:m-verifier" and len(report) == 10
+    assert report["assessment"] == "openai:m-verifier" and len(report) == len(Job)
 
 
 def test_health_exposes_hosted_jobs_for_the_banner(settings):

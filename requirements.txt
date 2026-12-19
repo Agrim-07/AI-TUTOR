@@ -1,5 +1,4 @@
-# Runtime. Later stages append: strands-agents[ollama], mcp, python-telegram-bot,
-# rapidocr-onnxruntime, boto3.
+# Runtime. Later stages append: strands-agents[ollama], mcp, python-telegram-bot, boto3.
 pydantic>=2.7
 pydantic-settings>=2.3
 PyYAML>=6.0
@@ -10,3 +9,6 @@ python-multipart>=0.0.9
 pypdf>=5
 tzdata>=2024.1
 reportlab>=4.2
+# Local OCR for scanned papers and photos. On Python 3.13 pip resolves 1.2.3, whose wheel bundles the
+# ONNX models (no download at runtime). Optional: without it, scans and photos are refused politely.
+rapidocr-onnxruntime>=1.2

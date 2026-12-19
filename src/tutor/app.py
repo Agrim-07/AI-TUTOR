@@ -18,6 +18,9 @@ from tutor.core.concept_matcher import SemanticMatcher
 from tutor.core.export_service import ExportService
 from tutor.core.jobs import AsyncioJobRunner, JobRunner
 from tutor.core.plan_service import PlanService
+from tutor.core.pyq_export import PYQDocuments
+from tutor.core.pyq_handler import PYQHandler
+from tutor.core.pyq_service import PYQService
 from tutor.core.subject_setup import SubjectSetup
 from tutor.core.syllabus_service import SyllabusService
 from tutor.core.teaching_handler import TeachingHandler
@@ -32,6 +35,9 @@ from tutor.llm.router import Job, ModelRouter
 from tutor.llm.routing_provider import RoutingProvider, hosted_jobs
 from tutor.logging_setup import configure_logging
 from tutor.profile.flow import ProfileFlow
+from tutor.pyq.mapper import PYQMapper
+from tutor.pyq.ocr import OcrEngine, RapidOcrEngine
+from tutor.pyq.solutions import MarkBands, SolutionWriter
 from tutor.rendering.pdf import ReportLabRenderer
 from tutor.repositories import sqlite as repo
 from tutor.storage.base import LocalBlobStorage
@@ -101,31 +107,65 @@ def build_tutor(
     llm: LLMProvider | None = None,
     jobs: JobRunner | None = None,
     clock: Callable[[], datetime] = utc_now,
+    ocr: OcrEngine | None = None,
 ) -> TutorService:
-    """Wire the tutor core from settings; llm, jobs and clock can be injected (tests)."""
-    return _wire(settings, llm or build_llm(settings), build_router(settings), jobs or AsyncioJobRunner(), clock)
+    """Wire the tutor core from settings; llm, jobs, clock and OCR can be injected (tests)."""
+    if ocr is None and settings.ocr_enabled:
+        ocr = RapidOcrEngine()  # loads its models lazily, on the first scan
+    return _wire(settings, llm or build_llm(settings), build_router(settings), jobs or AsyncioJobRunner(), clock, ocr)
 
 
 def _wire(
-    settings: Settings, llm: LLMProvider, router: ModelRouter, jobs: JobRunner, clock: Callable[[], datetime]
+    settings: Settings,
+    llm: LLMProvider,
+    router: ModelRouter,
+    jobs: JobRunner,
+    clock: Callable[[], datetime],
+    ocr: OcrEngine | None,
 ) -> TutorService:
     db = repo.SQLiteDatabase(settings.sqlite_path)
     concepts, mastery = repo.SQLiteConceptRepository(db), repo.SQLiteMasteryRepository(db)
     artifacts, user_settings = repo.SQLiteArtifactRepository(db), repo.SQLiteUserSettingsRepository(db)
-    plans = PlanService(concepts, mastery, artifacts)
+    documents, storage = repo.SQLiteDocumentRepository(db), LocalBlobStorage(settings.data_dir / "uploads")
+    lessons, attempts = repo.SQLiteLessonRepository(db), repo.SQLiteAttemptRepository(db)
+    claim_repo, pyq_repo = repo.SQLiteClaimRepository(db), repo.SQLitePYQRepository(db)
+    claims = ClaimExtractor(llm, router, claim_repo)
+    semantic = SemanticMatcher(llm, router, repo.SQLiteCacheRepository(db))
+    bands = MarkBands.from_yaml(settings.mark_bands_file)
+    pyqs = PYQService(
+        pyqs=pyq_repo,
+        concepts=concepts,
+        documents=documents,
+        artifacts=artifacts,
+        lessons=lessons,
+        storage=storage,
+        mapper=PYQMapper(llm, router, semantic),
+        solutions=SolutionWriter(llm, router, bands),
+        claims=claims,
+        jobs=jobs,
+        ocr=ocr,
+        max_bytes=settings.max_upload_mb * MB,
+    )
+    plans = PlanService(concepts, mastery, artifacts, pyq_frequency=pyqs.frequency)
     syllabus = SyllabusService(
         concepts=concepts,
-        documents=repo.SQLiteDocumentRepository(db),
+        documents=documents,
         artifacts=artifacts,
-        storage=LocalBlobStorage(settings.data_dir / "uploads"),
+        storage=storage,
         extractor=LLMTopicExtractor(llm, router),
         analyzer=DeepAnalyzer(llm, router, concepts, artifacts),
         jobs=jobs,
         max_upload_bytes=settings.max_upload_mb * MB,
     )
-    lessons, attempts = repo.SQLiteLessonRepository(db), repo.SQLiteAttemptRepository(db)
-    claim_repo = repo.SQLiteClaimRepository(db)
-    exports = ExportService(concepts, lessons, attempts, claim_repo, mastery, ReportLabRenderer())
+    exports = ExportService(
+        concepts,
+        lessons,
+        attempts,
+        claim_repo,
+        mastery,
+        ReportLabRenderer(),
+        PYQDocuments(pyq_repo, concepts, bands.label),
+    )
     teaching = TeachingHandler(
         states=repo.SQLiteSubjectStateRepository(db),
         concepts=concepts,
@@ -137,9 +177,9 @@ def _wire(
         writer=Writer(llm, router),
         assessor=Assessor(llm, router),
         lessons=lessons,
-        claims=ClaimExtractor(llm, router, claim_repo),
+        claims=claims,
         jobs=jobs,
-        semantic=SemanticMatcher(llm, router, repo.SQLiteCacheRepository(db)),
+        semantic=semantic,
         clock=clock,
     )
     subjects = SubjectSetup(
@@ -161,6 +201,8 @@ def _wire(
         plans=plans,
         teaching=teaching,
         exports=exports,
+        pyqs=PYQHandler(pyqs),
+        pyq_service=pyqs,
         clock=clock,
     )
 
@@ -174,7 +216,8 @@ def create_app() -> FastAPI:
     hosted = hosted_job_report(settings, router)
     if hosted:
         logger.warning("DATA LEAVES THIS MACHINE: these jobs use hosted models: %s", hosted)
-    tutor = _wire(settings, llm, router, AsyncioJobRunner(), utc_now)
+    ocr = RapidOcrEngine() if settings.ocr_enabled else None  # models load on the first scan
+    tutor = _wire(settings, llm, router, AsyncioJobRunner(), utc_now, ocr)
     return create_web_app(
         tutor,
         settings.max_message_chars,

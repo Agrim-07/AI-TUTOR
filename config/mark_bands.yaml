@@ -1,0 +1,23 @@
+# Marks-aware model answers for the solutions PDF. Edit freely: a question uses the FIRST band whose
+# max_marks is >= its marks. "words" is a target range; "structure" is given to the model verbatim.
+label: "AI-generated, verify before relying on it."
+bands:
+  - name: short
+    max_marks: 2
+    words: "30-60"
+    structure: >-
+      A precise definition or direct answer in 2-4 sentences, with one example if it helps. No headings.
+      For a multiple-choice or numerical question, state the answer first, then the key step of the working.
+  - name: structured
+    max_marks: 7
+    words: "150-200"
+    structure: >-
+      A one-sentence definition; then 3-5 key points as a short list or numbered steps; a small worked
+      example where the topic allows one; a one-sentence conclusion.
+  - name: long
+    max_marks: 100
+    words: "350-450"
+    structure: >-
+      An introduction of 2-3 sentences; a body of 3-4 sections, each with a short heading in **bold**;
+      a section headed **Diagram** that describes the diagram to draw (boxes, labels and arrows, in words);
+      a conclusion of 2-3 sentences.

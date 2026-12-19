@@ -1,0 +1,15 @@
+Sample University (sample paper written for the demo; not a real examination)
+B.Tech (Sem IV) Theory Examination 2021-22
+Paper Code: KCS-401   Operating System
+Time: 3 Hours                     Total Marks: 70
+
+SECTION A: Attempt all questions in brief. (2 marks each)
+1. What is a context switch?
+2. Define thrashing.
+3. What is a system call? Give one example.
+
+SECTION B: Attempt any three. (7 marks each)
+4. Explain the banker's algorithm for deadlock avoidance with an example.
+5. Describe the readers-writers problem and its solution using semaphores.
+6. Explain the SCAN and C-SCAN disk scheduling algorithms with an example.
+7. Explain the TCP three-way handshake with a diagram.

@@ -18,6 +18,8 @@ from tutor.core import session
 from tutor.core.export_service import ExportedFile, ExportKind, ExportService
 from tutor.core.knowledge_map import build_map, map_as_text
 from tutor.core.plan_service import PlanService
+from tutor.core.pyq_handler import PYQHandler
+from tutor.core.pyq_service import PYQService
 from tutor.core.subject_setup import SubjectSetup
 from tutor.core.syllabus_service import IngestResult, SyllabusService
 from tutor.core.teaching_handler import PHASE_AWAIT_SYLLABUS, PHASE_CHOOSE_TOPIC, TeachingHandler
@@ -52,7 +54,10 @@ WELCOME = (
     "A few quick questions first, so I only teach what matters to you."
 )
 SERVICE_ERROR = "Sorry, the local model didn't respond properly. Please try again in a moment."
-HELP = "Commands: 'next' (next planned topic), a topic name, 'plan', 'map', 'pdf', 'subjects', 'switch to <code>'."
+HELP = (
+    "Commands: 'next' (next planned topic), a topic name, 'plan', 'map', 'pdf', 'pyq' (question papers), "
+    "'subjects', 'switch to <code>'. Upload question papers from any subject code with 📎."
+)
 
 
 class TutorService:
@@ -71,9 +76,13 @@ class TutorService:
         plans: PlanService,
         teaching: TeachingHandler,
         exports: ExportService,
+        pyqs: PYQHandler,
+        pyq_service: PYQService,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._exports = exports
+        self._pyqs = pyqs
+        self._pyq_service = pyq_service
         self._profiles = profiles
         self._sessions = sessions
         self._settings = settings
@@ -110,13 +119,17 @@ class TutorService:
             self._sessions.store(user_id, state)
 
     async def upload(self, user_id: str, filename: str, data: bytes) -> AsyncIterator[str | OutboundReply]:
-        """Ingest a syllabus for the active subject."""
+        """The syllabus first; once the subject has one, every upload is a question paper (PYQ)."""
         settings = self._settings.get(user_id)
         ref = settings.active_subject()
         if ref is None:
             yield OutboundReply("Please finish the quick profile first, so I know which subject code this is for.")
             return
         try:
+            if self._subjects.has_scope(ref):
+                yield OutboundReply("Reading the question paper…")
+                yield self._pyqs.after_upload(ref, self._pyq_service.ingest(ref, filename, data))
+                return
             result = await self._syllabus.ingest_upload(ref, filename, data)
         except ExtractionError as exc:
             yield OutboundReply(str(exc))
@@ -144,6 +157,7 @@ class TutorService:
             "analysis": self._syllabus.analysis_status(ref),
             "map": knowledge,
             "plan": plan,
+            "pyq": self._pyq_service.status(ref),
         }
 
     # ------------------------------------------------------------------ routing
@@ -209,10 +223,13 @@ class TutorService:
             return
         if command in PDF_COMMANDS:
             yield OutboundReply(
-                f"Your {ref.subject_code} PDFs are ready: use 'Notes PDF' or 'Q&A PDF' in the side panel. "
+                f"Your {ref.subject_code} PDFs are ready in the side panel: Notes, Q&A, PYQ and Solutions. "
                 "They include only this subject, and every model-written statement is labelled unverified "
                 "until it is checked."
             )
+            return
+        if (pyq_reply := await self._pyqs.handle(ref, text)) is not None:
+            yield pyq_reply
             return
         if command in MAP_COMMANDS:
             yield OutboundReply(map_as_text(build_map(self._concepts.list(ref), self._mastery.for_subject(ref))))

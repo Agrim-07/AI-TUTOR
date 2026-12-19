@@ -14,6 +14,7 @@ jobs:
   routing: fast
   assessment: assessor
   guardrail: small
+  pyq_mapping: strong     # spec: the strong model decides whether a question is in the target scope
   topic_matching: small   # measured: llama3.2:3b maps jargon to syllabus topics far better than qwen2.5:3b
   embedding: embed
 

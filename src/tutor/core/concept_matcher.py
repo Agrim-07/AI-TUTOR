@@ -149,6 +149,10 @@ class SemanticMatcher:
         ranked = await self._rank(user_id, query, list(topics))
         return [(s, topics[n]) for s, n in ranked[:MAX_SUGGESTIONS] if s >= EMBED_ONLY_MIN_SIMILARITY]
 
+    async def rank(self, user_id: str, query: str, names: list[str]) -> list[tuple[float, str]]:
+        """(cosine, name) best first; document vectors are cached per user (also used by the PYQ mapper)."""
+        return await self._rank(user_id, query, names)
+
     async def _rank(self, user_id: str, query: str, names: list[str]) -> list[tuple[float, str]]:
         model = self._router.model_for(Job.EMBEDDING)
         [query_vector] = await self._llm.embed(model, [QUERY_PREFIX + query])

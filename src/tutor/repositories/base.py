@@ -22,6 +22,9 @@ from tutor.domain.models import (
     Lesson,
     MasteryRecord,
     MisconceptionRecord,
+    PYQPaper,
+    PYQSolution,
+    PYQuestion,
     ReviewItem,
     Subject,
     SubjectRef,
@@ -247,3 +250,35 @@ class ClaimRepository(ABC):
     @abstractmethod
     def for_subject(self, ref: SubjectRef, status: ClaimStatus | None = None) -> list[Claim]:
         """Claims of one subject, optionally filtered by status."""
+
+
+class PYQRepository(ABC):
+    """Question papers, extracted questions and solutions of ONE target subject (P08)."""
+
+    @abstractmethod
+    def add_paper(self, paper: PYQPaper, questions: list[PYQuestion]) -> int:
+        """Store a paper with its extracted questions (their paper_id is filled in); return the paper id."""
+
+    @abstractmethod
+    def papers(self, ref: SubjectRef) -> list[PYQPaper]:
+        """Papers of one subject, oldest first."""
+
+    @abstractmethod
+    def questions(self, ref: SubjectRef) -> list[PYQuestion]:
+        """Questions of one subject in upload order."""
+
+    @abstractmethod
+    def update(self, question: PYQuestion) -> None:
+        """Save a changed question (matched by question_id within the subject)."""
+
+    @abstractmethod
+    def delete_question(self, ref: SubjectRef, question_id: int) -> bool:
+        """Remove one question; False if it does not exist in this subject."""
+
+    @abstractmethod
+    def save_solution(self, solution: PYQSolution) -> None:
+        """Store (or replace) the solution of one question group at one mark value."""
+
+    @abstractmethod
+    def solutions(self, ref: SubjectRef) -> dict[tuple[int, int], PYQSolution]:
+        """Solutions by (group id, marks): the same question asked for 2 and for 10 marks gets two answers."""

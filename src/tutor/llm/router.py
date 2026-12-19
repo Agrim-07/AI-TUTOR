@@ -23,6 +23,7 @@ class Job(StrEnum):
     ASSESSMENT = "assessment"
     GUARDRAIL = "guardrail"
     TOPIC_MATCHING = "topic_matching"
+    PYQ_MAPPING = "pyq_mapping"
     EMBEDDING = "embedding"
 
 

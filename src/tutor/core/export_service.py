@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
+from tutor.core.pyq_export import PYQDocuments
 from tutor.domain.models import (
     Attempt,
     ClaimStatus,
@@ -43,6 +44,14 @@ QA_DISCLAIMER = (
     "Your check questions and answers. Verdicts and key ideas come from a local model and can be wrong; "
     "if a verdict looks unfair, re-ask in chat. " + PRIVACY_NOTE
 )
+PYQ_DISCLAIMER = (
+    "Questions from YOUR uploaded papers that fall within this subject's syllabus, grouped by unit and topic "
+    "with their source tags. Mapping was done by a local model: check the topic placement. " + PRIVACY_NOTE
+)
+SOLUTIONS_DISCLAIMER = (
+    "AI-generated, verify before relying on it. Model answers sized by marks from config/mark_bands.yaml, "
+    "written by a local model in its own words. Their factual claims are queued for verification. " + PRIVACY_NOTE
+)
 EMPTY_NOTE = "Nothing here yet. Study a topic in chat (type 'next'), then download again."
 
 
@@ -51,6 +60,8 @@ class ExportKind(StrEnum):
 
     NOTES = "notes"
     QA = "qa"
+    PYQ = "pyq"
+    SOLUTIONS = "solutions"
 
 
 @dataclass(frozen=True)
@@ -72,7 +83,9 @@ class ExportService:
         claims: ClaimRepository,
         mastery: MasteryRepository,
         renderer: ReportLabRenderer,
+        pyq_documents: PYQDocuments | None = None,
     ) -> None:
+        self._pyq = pyq_documents
         self._concepts = concepts
         self._lessons = lessons
         self._attempts = attempts
@@ -87,9 +100,17 @@ class ExportService:
         if kind is ExportKind.NOTES:
             title = f"{ref.subject_code}: study notes ({stamp})"
             data = self._renderer.render_bytes(title, self.notes_sections(ref), disclaimer=NOTES_DISCLAIMER)
-        else:
+        elif kind is ExportKind.QA:
             title = f"{ref.subject_code}: questions and answers ({stamp})"
             data = self._renderer.render_bytes(title, self.qa_sections(ref), disclaimer=QA_DISCLAIMER)
+        elif kind is ExportKind.PYQ and self._pyq is not None:
+            title = f"{ref.subject_code}: previous-year questions by topic ({stamp})"
+            data = self._renderer.render_bytes(title, self._pyq.pyq_sections(ref), disclaimer=PYQ_DISCLAIMER)
+        elif kind is ExportKind.SOLUTIONS and self._pyq is not None:
+            title = f"{ref.subject_code}: PYQ solutions, marks-aware ({stamp})"
+            data = self._renderer.render_bytes(title, self._pyq.solution_sections(ref), disclaimer=SOLUTIONS_DISCLAIMER)
+        else:
+            raise ValueError(f"export '{kind.value}' is not configured")
         return ExportedFile(f"{safe_code}_{kind.value}.pdf", data)
 
     # ------------------------------------------------------------------ notes
@@ -98,7 +119,8 @@ class ExportService:
         """Units > topics > lessons, then the claims appendix."""
         lessons_by_concept: dict[str, list[Lesson]] = defaultdict(list)
         for lesson in self._lessons.for_subject(ref):
-            lessons_by_concept[lesson.concept_id].append(lesson)
+            if lesson.kind is not LessonKind.SOLUTION:  # solutions have their own PDF
+                lessons_by_concept[lesson.concept_id].append(lesson)
         if not lessons_by_concept:
             return [DocSection("", EMPTY_NOTE)]
         mastery = {m.concept_id: m for m in self._mastery.for_subject(ref)}
@@ -137,8 +159,8 @@ class ExportService:
                 f"- [{claim.status.value}] {claim.text}"
             )
         intro = (
-            f"{len(claims)} factual statements were extracted from your notes; {pending} are not yet checked "
-            "against a source. Treat them with care until they are marked verified."
+            f"{len(claims)} factual statements were extracted from your notes and PYQ solutions; "
+            f"{pending} are not yet checked against a source. Treat them with care until they are marked verified."
         )
         return DocSection(
             "Claims to verify",

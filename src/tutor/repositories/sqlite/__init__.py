@@ -10,6 +10,7 @@ from tutor.repositories.sqlite.subject_repos import (
     SQLiteLessonRepository,
     SQLiteMasteryRepository,
     SQLiteMisconceptionRepository,
+    SQLitePYQRepository,
     SQLiteReviewRepository,
     SQLiteSubjectStateRepository,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "SQLiteLessonRepository",
     "SQLiteMasteryRepository",
     "SQLiteMisconceptionRepository",
+    "SQLitePYQRepository",
     "SQLiteProfileRepository",
     "SQLiteReviewRepository",
     "SQLiteSessionStateRepository",

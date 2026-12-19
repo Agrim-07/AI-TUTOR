@@ -169,11 +169,32 @@ def _v3(conn: sqlite3.Connection) -> None:
     _run_script(conn, V3_SCHEMA)
 
 
+V4_SCHEMA = f"""
+CREATE TABLE pyq_papers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, {_SUBJECT_KEY}, filename TEXT NOT NULL, source_code TEXT NOT NULL,
+    exam TEXT NOT NULL, year INTEGER, used_ocr INTEGER NOT NULL, created_at TEXT NOT NULL, {_FK_SUBJECT});
+CREATE TABLE pyq_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, {_SUBJECT_KEY}, paper_id INTEGER NOT NULL
+    REFERENCES pyq_papers (id) ON DELETE CASCADE, number TEXT NOT NULL, text TEXT NOT NULL, marks INTEGER,
+    status TEXT NOT NULL, match TEXT NOT NULL, concept_id TEXT, reason TEXT NOT NULL DEFAULT '', group_id INTEGER,
+    {_FK_SUBJECT});
+CREATE TABLE pyq_solutions (
+    {_SUBJECT_KEY}, group_id INTEGER NOT NULL, marks INTEGER NOT NULL, content TEXT NOT NULL,
+    model_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, subject_code, scope, group_id, marks),
+    {_FK_SUBJECT});
+CREATE INDEX idx_pyq_questions_subject ON pyq_questions (user_id, subject_code, scope, match)
+"""
+
+
+def _v4(conn: sqlite3.Connection) -> None:
+    _run_script(conn, V4_SCHEMA)
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_v1, _v2, _v3)
+MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_v1, _v2, _v3, _v4)
 
 
 def current_version(conn: sqlite3.Connection) -> int:
