@@ -49,6 +49,7 @@ from tutor.rendering.pdf import ReportLabRenderer
 from tutor.repositories import sqlite as repo
 from tutor.storage.base import LocalBlobStorage
 from tutor.teaching.claims import ClaimExtractor
+from tutor.teaching.verifier import ClaimVerifier
 from tutor.teaching.writer import Writer
 
 logger = logging.getLogger(__name__)
@@ -167,7 +168,8 @@ def _wire(
     documents, storage = repo.SQLiteDocumentRepository(db), LocalBlobStorage(settings.data_dir / "uploads")
     lessons, attempts = repo.SQLiteLessonRepository(db), repo.SQLiteAttemptRepository(db)
     claim_repo, pyq_repo = repo.SQLiteClaimRepository(db), repo.SQLitePYQRepository(db)
-    claims = ClaimExtractor(llm, router, claim_repo)
+    verifier = ClaimVerifier(llm, router, claim_repo) if settings.verify_claims else None
+    claims = ClaimExtractor(llm, router, claim_repo, verifier)
     semantic = SemanticMatcher(llm, router, repo.SQLiteCacheRepository(db))
     bands = MarkBands.from_yaml(settings.mark_bands_file)
     pyqs = PYQService(

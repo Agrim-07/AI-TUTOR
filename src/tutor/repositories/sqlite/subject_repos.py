@@ -422,14 +422,22 @@ class SQLiteClaimRepository(_Scoped, ClaimRepository):
         extra, params = (" AND status = ?", (status.value,)) if status else ("", ())
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT id, concept_id, lesson_id, claim, source_model, status, created_at FROM claims"
-                f" WHERE {SCOPED}{extra} ORDER BY id",
+                "SELECT id, concept_id, lesson_id, claim, source_model, status, created_at, checked_by, check_note"
+                f" FROM claims WHERE {SCOPED}{extra} ORDER BY id",
                 (*_key(ref), *params),
             ).fetchall()
         return [
-            Claim(ref, cid, lid, text, model, ClaimStatus(st), datetime.fromisoformat(created), claim_id)
-            for claim_id, cid, lid, text, model, st, created in rows
+            Claim(ref, cid, lid, text, model, ClaimStatus(st), datetime.fromisoformat(created), claim_id, by, note)
+            for claim_id, cid, lid, text, model, st, created, by, note in rows
         ]
+
+    def record_check(self, ref: SubjectRef, claim_id: int, status: ClaimStatus, checked_by: str, note: str) -> None:
+        """Store the Verifier's outcome (scoped: a claim of another subject is never touched)."""
+        with self._db.connect() as conn:
+            conn.execute(
+                f"UPDATE claims SET status = ?, checked_by = ?, check_note = ? WHERE id = ? AND {SCOPED}",
+                (status.value, checked_by, note, claim_id, *_key(ref)),
+            )
 
 
 class SQLitePYQRepository(_Scoped, PYQRepository):

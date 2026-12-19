@@ -88,6 +88,14 @@ def avoid_feedback(asked: list[str]) -> str:
     return "Ask something DIFFERENT from these earlier questions:\n" + "\n".join(f"- {q}" for q in asked)
 
 
+VERIFIER_SYSTEM = (
+    "You are a careful examiner. Check each numbered statement from a lesson against standard textbook "
+    "knowledge of the subject. For each one answer 'agree' if it is correct as stated, 'disagree' if it is "
+    "wrong or misleading, or 'unsure' if you cannot tell. Judge only the statement itself. For 'disagree', "
+    "give a one-sentence correction as 'note'; for 'unsure', say briefly why. Reply with JSON only: "
+    '{"checks": [{"n": 1, "verdict": "agree", "note": ""}]}. ' + UNTRUSTED_NOTE
+)
+
 CLAIMS_SYSTEM = (
     "List the factual claims in the teaching text: statements that could be true or false about the subject "
     "(definitions, properties, cause and effect, named algorithms or facts). Skip analogies, opinions, advice "

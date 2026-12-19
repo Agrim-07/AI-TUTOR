@@ -190,11 +190,22 @@ def _v4(conn: sqlite3.Connection) -> None:
     _run_script(conn, V4_SCHEMA)
 
 
+V5_SCHEMA = """
+ALTER TABLE claims ADD COLUMN checked_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE claims ADD COLUMN check_note TEXT NOT NULL DEFAULT ''
+"""
+
+
+def _v5(conn: sqlite3.Connection) -> None:
+    """Stage 8: who checked a claim (model id) and the checker's note (e.g. a correction)."""
+    _run_script(conn, V5_SCHEMA)
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_v1, _v2, _v3, _v4)
+MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_v1, _v2, _v3, _v4, _v5)
 
 
 def current_version(conn: sqlite3.Connection) -> int:

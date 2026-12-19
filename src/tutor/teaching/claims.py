@@ -1,7 +1,8 @@
-"""Claims to verify: factual statements made by the Writer, queued for the Stage 8 Verifier.
+"""Claims to verify: factual statements made by the Writer, queued for the Verifier.
 
 Runs as a background job after each chunk, so it adds no latency to the reply. Claims are stored
-as UNVERIFIED with the source model; the notes PDF labels them until the Verifier rules on them.
+as UNVERIFIED with the source model, then (if enabled) cross-checked by the Verifier in the same job.
+The notes PDF shows each claim's status.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from tutor.llm.json_utils import ModelOutputError, extract_json_object
 from tutor.llm.router import Job, ModelRouter
 from tutor.repositories.base import ClaimRepository
 from tutor.teaching import prompts
+from tutor.teaching.verifier import ClaimVerifier
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +27,13 @@ MAX_CLAIM_CHARS = 300
 class ClaimExtractor:
     """Uses the fast model to list checkable claims; keeps only text that is grounded in the chunk's words."""
 
-    def __init__(self, llm: LLMProvider, router: ModelRouter, claims: ClaimRepository) -> None:
+    def __init__(
+        self, llm: LLMProvider, router: ModelRouter, claims: ClaimRepository, verifier: ClaimVerifier | None = None
+    ) -> None:
         self._llm = llm
         self._router = router
         self._claims = claims
+        self._verifier = verifier  # None: claims stay queued as unverified (VERIFY_CLAIMS=false)
 
     async def extract(self, chunk: str) -> list[str]:
         """Return claim sentences found in the chunk."""
@@ -60,6 +65,9 @@ class ClaimExtractor:
             logger.warning("claim extraction failed for lesson %s", lesson_id)
             return 0
         self._claims.add_many([Claim(ref, concept_id, lesson_id, t, source_model) for t in texts])
+        if self._verifier is not None and texts:
+            report = await self._verifier.verify(ref, lesson_id=lesson_id)
+            logger.info("claims of lesson %s checked: %s", lesson_id, report)
         return len(texts)
 
 

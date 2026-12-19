@@ -251,6 +251,10 @@ class ClaimRepository(ABC):
     def for_subject(self, ref: SubjectRef, status: ClaimStatus | None = None) -> list[Claim]:
         """Claims of one subject, optionally filtered by status."""
 
+    @abstractmethod
+    def record_check(self, ref: SubjectRef, claim_id: int, status: ClaimStatus, checked_by: str, note: str) -> None:
+        """Store the Verifier's outcome for one claim of this subject."""
+
 
 class PYQRepository(ABC):
     """Question papers, extracted questions and solutions of ONE target subject (P08)."""

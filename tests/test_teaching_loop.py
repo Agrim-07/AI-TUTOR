@@ -194,7 +194,7 @@ async def test_memory_layer_updates_over_sessions_and_is_logged(settings):
 
 
 async def test_claims_are_queued_unverified_and_invented_ones_dropped(settings):
-    tutor, jobs, _ = await setup(settings, [Q1, CLAIMS])
+    tutor, jobs, _ = await setup(settings, [Q1, CLAIMS, "{}"])  # "{}": unusable verifier output
     await say(tutor, "next")
     assert jobs.jobs[0][0].startswith("claims:")
     await jobs.run_all()

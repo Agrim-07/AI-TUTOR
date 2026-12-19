@@ -7,7 +7,7 @@ key ideas and misconceptions. Nothing from another subject or user can appear (r
 
 from __future__ import annotations
 
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -151,16 +151,20 @@ class ExportService:
         claims = self._claims.for_subject(ref)
         if not claims:
             return DocSection("Claims to verify", "No factual claims recorded yet.")
-        pending = sum(c.status is ClaimStatus.UNVERIFIED for c in claims)
+        counts = Counter(c.status for c in claims)
         titles = {c.concept_id: c.title for c in self._concepts.list(ref)}
         grouped: OrderedDict[str, list[str]] = OrderedDict()
         for claim in claims:
+            note = f" (second model's view, which may also be wrong: {claim.check_note})" if claim.check_note else ""
             grouped.setdefault(titles.get(claim.concept_id, claim.concept_id), []).append(
-                f"- [{claim.status.value}] {claim.text}"
+                f"- [{claim.status.value}] {claim.text}{note}"
             )
+        summary = ", ".join(f"{counts[s]} {s.value}" for s in ClaimStatus if counts[s])
         intro = (
-            f"{len(claims)} factual statements were extracted from your notes and PYQ solutions; "
-            f"{pending} are not yet checked against a source. Treat them with care until they are marked verified."
+            f"{len(claims)} factual statements were extracted from your notes and PYQ solutions ({summary}). "
+            "'cross-checked' means a second, different AI model agreed; it is not proof. 'conflicting' means "
+            "it disagreed: check that statement in your textbook (the second model's own view is shown, and it "
+            "can be wrong too). None has been checked against a cited source yet."
         )
         return DocSection(
             "Claims to verify",

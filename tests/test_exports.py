@@ -23,6 +23,7 @@ BAD = {
     "misconception_evidence": "programs talk to the disk directly",
 }
 CLAIMS = {"claims": ["An operating system manages hardware."]}
+CHECKS = {"checks": [{"n": 1, "verdict": "agree", "note": ""}]}  # the Verifier's cross-check
 USER = "user_12345"
 COLLEGE = ["yes", "1", "B.Tech CSE sem 5", "TCS 514", "in 20 days", "8+ CGPA", "90", "some basics", "sample"]
 
@@ -41,7 +42,7 @@ async def say(tutor, text):
 
 async def studied_tutor(settings):
     jobs = RecordingJobRunner()
-    llm = ScriptedLLM([json.dumps(c) for c in (Q1, CLAIMS, BAD)], stream_text=CHUNK)
+    llm = ScriptedLLM([json.dumps(c) for c in (Q1, CLAIMS, CHECKS, BAD)], stream_text=CHUNK)
     tutor = build_tutor(settings, llm=llm, jobs=jobs)
     for text in ["", *COLLEGE]:
         await say(tutor, text)
@@ -60,7 +61,8 @@ async def test_notes_pdf_has_lessons_provenance_and_claims(settings):
     assert "TCS 514: study notes" in text and "Introduction and Processes" in text
     assert "gives programs services through system calls" in text
     assert "model-only (unverified)" in text and "written by" in text
-    assert "Claims to verify" in text and "[unverified] An operating system manages hardware." in text
+    assert "Claims to verify" in text and "[cross-checked] An operating system manages hardware." in text
+    assert "it is not proof" in text  # the label is explained honestly
     assert "never used to train" in text
 
 

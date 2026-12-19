@@ -56,12 +56,18 @@ class Verdict(StrEnum):
 
 
 class ClaimStatus(StrEnum):
-    """Verifier outcome for one factual claim (UNVERIFIED until the Stage 8 Verifier runs)."""
+    """Verifier outcome for one factual claim (UNVERIFIED until the Verifier runs).
+
+    Honest labels: CROSS_CHECKED means a second, different model agreed, which is not proof.
+    VERIFIED is reserved for a check against a cited source (not built yet).
+    """
 
     UNVERIFIED = "unverified"
-    VERIFIED = "verified"
-    UNSUPPORTED = "unsupported"
-    CONFLICTING = "conflicting"
+    CROSS_CHECKED = "cross-checked"  # a second model family agreed; no source consulted
+    UNSURE = "unsure"  # the second model could not tell
+    CONFLICTING = "conflicting"  # the second model disagreed (its correction is in the note)
+    VERIFIED = "verified"  # reserved: confirmed against a cited source
+    UNSUPPORTED = "unsupported"  # reserved: no source supports it
 
 
 @dataclass(frozen=True)
@@ -378,6 +384,8 @@ class Claim:
     status: ClaimStatus = ClaimStatus.UNVERIFIED
     created_at: datetime = field(default_factory=utc_now)
     claim_id: int | None = None
+    checked_by: str = ""  # model id of the checker, empty until checked
+    check_note: str = ""  # the checker's one-line correction or doubt
 
 
 # ---------------------------------------------------------------- PYQ mapper (Stage 6)

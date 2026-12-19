@@ -124,6 +124,10 @@ flowchart LR
   A misconception is recorded only if the student's own words state it.
 - **Non-answers are not graded.** While a check is pending, "next", "teach me paging", "what is a
   TLB?", "ok" or unrelated chat are recognised and handled. Nothing is recorded for them.
+- **Claims are cross-checked:** factual statements in each lesson are extracted and judged in the
+  background by the verifier model, a different family from the writer. They are labelled
+  `cross-checked`, `conflicting` or `unsure` in the notes PDF, and never `verified`: that label is
+  reserved for a source-backed check.
 - **Memory layers** (A–D) change only on independent evidence: two answers to different questions,
   at least an hour apart. Each change is logged with its reason.
 - **Privacy:** uploads are stored per user and deletable, and are never used for training.
@@ -154,8 +158,11 @@ flowchart LR
 - **Grading accuracy is modest.** On the 25-answer eval set, llama3.2:3b scores 15–16/25 (60–64%).
   Most misses are one level off ("partly" vs "understood"). See
   [docs/GRADER_COMPARISON.md](docs/GRADER_COMPARISON.md).
-- **3B models make content mistakes.** Lessons can contain errors; extracted claims are queued as
-  unverified. The Verifier that checks them is not built yet.
+- **3B models make content mistakes.** Lessons can contain errors. Factual claims in each lesson are
+  extracted and **cross-checked** in the background by a second model family (a minimal Verifier, see
+  [docs/VERIFIER.md](docs/VERIFIER.md)). That cross-check is a useful flag, but it is not proof. Its
+  own corrections are sometimes wrong, and nothing is checked against a cited source yet. The PDFs
+  label all of this.
 - **Not tested against the real services:**
   - Bedrock: mock-tested only (access pending).
   - Telegram: mock-tested only (no real bot token used yet).
