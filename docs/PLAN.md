@@ -60,7 +60,12 @@ AI-TUTOR/
 ## Key interfaces (in code now)
 
 - `llm/base.py` — `LLMProvider.complete / stream / embed`
-- `llm/router.py` — `ModelRouter.model_for(Job)`; Bedrock ids come only from env
+- `llm/router.py` — `ModelRouter.model_for(Job)`; Bedrock ids come only from env; `strands_jobs` in
+  `config/model_router.yaml` (teaching, assessment, solutions) get a `strands:` prefix on the Ollama provider
+- `llm/strands_provider.py` — `StrandsOllamaProvider`: those jobs run as Strands Agents on `OllamaModel`
+  (moved forward from Stage 8; tool-using agents, MCP and the Verifier still come in Stage 8)
+- `llm/ollama_gate.py` — `ModelSwapGate`: one resident Ollama chat model, switched by drain + unload
+  (works around an Ollama scheduler wedge on 4 GB GPUs); shared by the direct and Strands paths
 - `repositories/base.py` — `ProfileRepository`, `SessionStateRepository`, `MasteryRepository`, `TraceRepository`, `CacheRepository`
 - `curriculum/base.py` — `Curriculum.curriculum_id / scope_topics / marking_pattern / knowledge_source_ids`
 - `knowledge/base.py` — `KnowledgeSource.search(user_id, query)` with `priority` and `shareable`

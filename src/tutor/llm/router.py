@@ -27,6 +27,10 @@ class Job(StrEnum):
     EMBEDDING = "embedding"
 
 
+BACKEND_PREFIXES = ("ollama:", "openai:", "bedrock:", "strands:")
+STRANDS_PROVIDER = "ollama"  # Strands runs on its OllamaModel here; BedrockModel is the Stage 11 path
+
+
 class RouterConfigError(ValueError):
     """Raised when the router config is incomplete or inconsistent."""
 
@@ -42,9 +46,18 @@ class ModelRouter:
     models: dict[str, dict[str, dict[str, str]]]
     provider: str
     tier: str
+    strands_jobs: frozenset[str] = frozenset()  # these jobs run as Strands Agents (Ollama provider only)
 
     @classmethod
-    def from_yaml(cls, path: Path, provider: str, tier: str, env: Mapping[str, str] | None = None) -> ModelRouter:
+    def from_yaml(
+        cls,
+        path: Path,
+        provider: str,
+        tier: str,
+        env: Mapping[str, str] | None = None,
+        *,
+        use_strands: bool = True,
+    ) -> ModelRouter:
         """Load and validate the router file; ``${VAR}`` placeholders are filled from ``env``."""
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         models = {
@@ -54,7 +67,8 @@ class ModelRouter:
             }
             for prov, tiers in data["models"].items()
         }
-        router = cls(jobs=data["jobs"], models=models, provider=provider, tier=tier)
+        strands = frozenset(data.get("strands_jobs") or []) if use_strands else frozenset()
+        router = cls(jobs=data["jobs"], models=models, provider=provider, tier=tier, strands_jobs=strands)
         router.validate()
         return router
 
@@ -69,10 +83,17 @@ class ModelRouter:
                 raise RouterConfigError(f"role '{role}' missing for {self.provider}/{self.tier}")
             if "${" in table[role] or not table[role].strip():
                 raise RouterConfigError(f"role '{role}' uses an unset env var or empty model id: {table[role]!r}")
+        unknown = self.strands_jobs - {job.value for job in Job}
+        if unknown:
+            raise RouterConfigError(f"strands_jobs names unknown jobs: {sorted(unknown)}")
 
     def model_for(self, job: Job) -> str:
-        """Return the concrete model id to use for a job."""
-        return self._table()[self.jobs[job.value]]
+        """Return the concrete model id to use for a job (``strands:<id>`` when it runs as a Strands Agent)."""
+        model_id = self._table()[self.jobs[job.value]]
+        explicit = model_id.startswith(BACKEND_PREFIXES)  # e.g. 'openai:gpt-x' keeps its own backend
+        if job.value in self.strands_jobs and self.provider == STRANDS_PROVIDER and not explicit:
+            return f"strands:{model_id}"
+        return model_id
 
     def _table(self) -> dict[str, str]:
         try:

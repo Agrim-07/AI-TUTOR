@@ -69,7 +69,7 @@ async def test_assessor_uses_a_different_model_from_writer(router):
         "The alpha concept explains growth and the beta concept explains decay."
     )
     assert question.rubric.required_ideas == ("the alpha concept explains growth", "the beta concept explains decay")
-    assert llm.calls[0][1] == "llama3.2:3b"
+    assert llm.calls[0][1] == "strands:llama3.2:3b"  # assessment runs as a Strands Agent (strands_jobs)
 
 
 async def test_grade_accepts_own_wording_analogy(router):

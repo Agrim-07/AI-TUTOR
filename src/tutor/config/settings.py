@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     llm_context_tokens: int = Field(default=6144, ge=2048, le=32768)
 
     ollama_host: str = "http://localhost:11434"
+    # Keep one Ollama chat model loaded at a time and switch explicitly (4 GB GPUs; works around an
+    # Ollama scheduler wedge). Set false on a GPU that holds the writer and assessor models together.
+    ollama_one_chat_model: bool = True
+    use_strands: bool = True  # run the jobs in model_router.yaml 'strands_jobs' as Strands Agents
     ollama_keep_alive: str = "30m"  # keep models loaded between turns (reloads cost ~30-60 s on a 4 GB GPU)
 
     # Bedrock: region and model ids are separate settings; ids may need a profile prefix.

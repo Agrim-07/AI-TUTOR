@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 
 from tutor.llm.base import ChatMessage, LLMError, LLMProvider
 
-LOCAL_BACKENDS = frozenset({"ollama"})
+LOCAL_BACKENDS = frozenset({"ollama", "strands"})  # strands runs on the local OllamaModel
 
 
 def split_model_id(model_id: str, known: Sequence[str]) -> tuple[str | None, str]:
@@ -63,7 +63,7 @@ class RoutingProvider(LLMProvider):
             await backend.warm_up([bare])
 
 
-KNOWN_PREFIXES = ("ollama", "openai", "bedrock")
+KNOWN_PREFIXES = ("ollama", "openai", "bedrock", "strands")
 
 
 def hosted_jobs(job_models: Mapping[str, str], default: str) -> dict[str, str]:

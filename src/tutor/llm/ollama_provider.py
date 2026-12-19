@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractAsyncContextManager
 
 import httpx
 
 from tutor.llm.base import ChatMessage, LLMError, LLMProvider
+from tutor.llm.ollama_gate import ModelSwapGate, Unload
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +22,17 @@ class OllamaProvider(LLMProvider):
     DIP: the HTTP client is injected so tests can pass an httpx.MockTransport.
     """
 
-    def __init__(self, client: httpx.AsyncClient, context_tokens: int, keep_alive: str = "30m") -> None:
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        context_tokens: int,
+        keep_alive: str = "30m",
+        gate: ModelSwapGate | None = None,
+    ) -> None:
         self._client = client
         self._context_tokens = context_tokens
         self._keep_alive = keep_alive
+        self._gate = gate  # shared with the Strands provider: one resident chat model at a time
 
     async def complete(
         self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2, json_mode: bool = False
@@ -31,7 +41,8 @@ class OllamaProvider(LLMProvider):
         payload = self._chat_payload(model_id, messages, temperature, stream=False)
         if json_mode:
             payload["format"] = "json"
-        response = await self._post("/api/chat", payload)
+        async with self._slot(model_id):
+            response = await self._post("/api/chat", payload)
         return response.json().get("message", {}).get("content", "")
 
     async def stream(
@@ -40,7 +51,7 @@ class OllamaProvider(LLMProvider):
         """Yield content deltas from Ollama's newline-delimited JSON stream."""
         payload = self._chat_payload(model_id, messages, temperature, stream=True)
         try:
-            async with self._client.stream("POST", "/api/chat", json=payload) as response:
+            async with self._slot(model_id), self._client.stream("POST", "/api/chat", json=payload) as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():
                     delta = _delta_from_line(line)
@@ -58,10 +69,21 @@ class OllamaProvider(LLMProvider):
         """Load each model into memory (an empty chat request loads without generating)."""
         for model_id in dict.fromkeys(model_ids):
             try:
-                await self._post("/api/chat", {"model": model_id, "messages": [], "keep_alive": self._keep_alive})
+                # same num_ctx as real calls: otherwise Ollama reloads the model on the first turn
+                payload = {
+                    "model": model_id,
+                    "messages": [],
+                    "keep_alive": self._keep_alive,
+                    "options": {"num_ctx": self._context_tokens},
+                }
+                async with self._slot(model_id):
+                    await self._post("/api/chat", payload)
                 logger.info("warmed up model %s", model_id)
             except LLMError:
                 logger.warning("could not warm up model %s; is it pulled?", model_id)
+
+    def _slot(self, model_id: str) -> AbstractAsyncContextManager[None]:
+        return self._gate.use(model_id) if self._gate else contextlib.nullcontext()
 
     def _chat_payload(
         self, model_id: str, messages: Sequence[ChatMessage], temperature: float, *, stream: bool
@@ -81,6 +103,16 @@ class OllamaProvider(LLMProvider):
             return response
         except httpx.HTTPError as exc:
             raise LLMError(f"Ollama request to {path} failed: {exc}") from exc
+
+
+def ollama_unloader(client: httpx.AsyncClient) -> Unload:
+    """An unload function for ModelSwapGate: ``keep_alive: 0`` makes Ollama free the model at once."""
+
+    async def unload(model_id: str) -> None:
+        response = await client.post("/api/generate", json={"model": model_id, "keep_alive": 0})
+        response.raise_for_status()
+
+    return unload
 
 
 def _delta_from_line(line: str) -> str:

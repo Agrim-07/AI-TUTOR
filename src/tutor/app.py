@@ -29,10 +29,12 @@ from tutor.curriculum.exam_config import ExamCatalog
 from tutor.domain.models import utc_now
 from tutor.ingestion.topic_extractor import LLMTopicExtractor
 from tutor.llm.base import LLMProvider
-from tutor.llm.ollama_provider import OllamaProvider
+from tutor.llm.ollama_gate import ModelSwapGate
+from tutor.llm.ollama_provider import OllamaProvider, ollama_unloader
 from tutor.llm.openai_provider import OpenAICompatibleProvider
 from tutor.llm.router import Job, ModelRouter
 from tutor.llm.routing_provider import RoutingProvider, hosted_jobs
+from tutor.llm.strands_provider import StrandsOllamaProvider, strands_available
 from tutor.logging_setup import configure_logging
 from tutor.profile.flow import ProfileFlow
 from tutor.pyq.mapper import PYQMapper
@@ -61,9 +63,14 @@ def build_llm(settings: Settings) -> RoutingProvider:
     Model ids pick their backend by prefix (see routing_provider); unprefixed ids use MODEL_PROVIDER.
     """
     ollama = httpx.AsyncClient(base_url=settings.ollama_host, timeout=LLM_TIMEOUT_SECONDS)
-    backends: dict[str, LLMProvider] = {
-        "ollama": OllamaProvider(ollama, settings.llm_context_tokens, settings.ollama_keep_alive)
-    }
+    # One gate for every path into this Ollama server (direct and Strands); see llm/ollama_gate.py.
+    gate = ModelSwapGate(ollama_unloader(ollama)) if settings.ollama_one_chat_model else None
+    direct = OllamaProvider(ollama, settings.llm_context_tokens, settings.ollama_keep_alive, gate=gate)
+    backends: dict[str, LLMProvider] = {"ollama": direct}
+    if settings.use_strands and strands_available():
+        backends["strands"] = StrandsOllamaProvider(
+            settings.ollama_host, settings.llm_context_tokens, settings.ollama_keep_alive, embedder=direct, gate=gate
+        )
     if settings.openai_api_key is not None:
         hosted = httpx.AsyncClient(base_url=settings.openai_base_url, timeout=settings.hosted_timeout_seconds)
         backends["openai"] = OpenAICompatibleProvider(
@@ -97,8 +104,15 @@ def build_router(settings: Settings) -> ModelRouter:
         "OPENAI_SMALL_MODEL_ID": settings.openai_small_model_id,
         "OPENAI_EMBED_MODEL_ID": settings.openai_embed_model_id,
     }
+    use_strands = settings.use_strands and strands_available()
+    if settings.use_strands and not use_strands:
+        logger.warning("strands-agents is not installed; Strands jobs call Ollama directly")
     return ModelRouter.from_yaml(
-        settings.model_router_file, settings.model_provider.value, settings.model_tier.value, env=env
+        settings.model_router_file,
+        settings.model_provider.value,
+        settings.model_tier.value,
+        env=env,
+        use_strands=use_strands,
     )
 
 

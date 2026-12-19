@@ -18,6 +18,10 @@ jobs:
   topic_matching: small   # measured: llama3.2:3b maps jargon to syllabus topics far better than qwen2.5:3b
   embedding: embed
 
+# Jobs that run as Strands Agents (AWS open-source Strands Agents SDK, OllamaModel) when the provider is
+# ollama. Their model ids get a 'strands:' prefix. Set USE_STRANDS=false in .env to call Ollama directly.
+strands_jobs: [teaching, assessment, solutions]
+
 models:
   ollama:
     small:            # fits easily in 4 GB VRAM
