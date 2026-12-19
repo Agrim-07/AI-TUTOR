@@ -70,7 +70,10 @@ class Assessor:
         dropped = [j.idea for j, v in zip(judgements, verified, strict=True) if j.present and not v.present]
         if dropped:
             logger.info("dropped %d 'present' judgements without evidence in the answer", len(dropped))
-        return decide_verdict(verified, misconception)
+        result = decide_verdict(verified, misconception)
+        if data.get("not_an_answer") is True:
+            result = replace(result, attempted=False)
+        return result
 
     async def _ask_json(self, system: str, user: str) -> dict:
         model = self._router.model_for(Job.ASSESSMENT)

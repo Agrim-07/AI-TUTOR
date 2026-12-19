@@ -15,6 +15,7 @@ from typing import Any
 from tutor.analysis.deep_analysis import topic_key
 from tutor.assessment import memory
 from tutor.assessment.assessor import Assessor
+from tutor.assessment.reply_intent import ReplyIntent, ReplyKind, classify_reply, looks_unrelated
 from tutor.assessment.rubric import mastery_score
 from tutor.channels.base import OutboundReply
 from tutor.core import concept_matcher
@@ -71,7 +72,6 @@ KNOWN_PHRASES = {
     "makes sense",
     "i get it",
     "ok got it",
-    "skip",
 }
 GAP_PHRASES = {"explain the gap", "explain it another way", "re-teach", "reteach", "explain again"}
 GAP_BUTTONS = ["Explain the gap", "next"]
@@ -79,6 +79,24 @@ RETENTION_CHECK_AFTER = timedelta(days=3)
 NEXT_PHRASES = {"next", "next topic", "what next", "continue", "start", "go"}
 TEACH_ANYWAY = "teach it anyway"
 CHECK_BUTTONS = ["I don't know", "I already know this"]
+PENDING_BUTTONS = [*CHECK_BUTTONS, "skip"]
+PENDING_LEADS = {
+    ReplyKind.HELP: (
+        "You're on a check question. Answer it in your own words (any wording is fine), tap 'I don't know' "
+        "to see the key ideas, or say 'skip' or 'teach me <topic>' to move on (not counted). "
+        "'plan', 'map' and 'pdf' work any time."
+    ),
+    ReplyKind.CHATTER: "Take your time. Your check question is still open.",
+    ReplyKind.QUESTION_BACK: (
+        "That's a question for me rather than an answer, so I haven't graded it. "
+        "Tap 'I don't know' to see the key ideas (and get them explained another way), "
+        "or answer the check, or 'skip' to move on."
+    ),
+    ReplyKind.OFF_TOPIC: (
+        "That doesn't look like an answer to the check question, so I haven't counted it. "
+        "Answer in your own words, tap 'I don't know', or 'skip' to move on."
+    ),
+}
 NEW_SCORE_WEIGHT = 0.6
 EXTRA_UNIT = "Learner requests"
 
@@ -142,8 +160,15 @@ class TeachingHandler:
         """Route one message by the subject's phase."""
         phase = state.get("phase", PHASE_CHOOSE_TOPIC)
         if phase == PHASE_AWAIT_ANSWER:
-            async for part in self._check_answer(ref, state, text):
-                yield part
+            intent = classify_reply(text)
+            if intent.kind is ReplyKind.MOVE_ON:
+                async for part in self._move_on(ref, profile, state, intent, today):
+                    yield part
+            elif intent.kind is ReplyKind.ANSWER:
+                async for part in self._check_answer(ref, state, text):
+                    yield part
+            else:
+                yield self._still_pending(ref, state, intent.kind, text)
         elif state.get("gap") and text.lower().strip(" .!") in GAP_PHRASES:
             async for part in self._reteach_gap(ref, profile, state):
                 yield part
@@ -284,6 +309,22 @@ class TeachingHandler:
         history = [a.question for a in self._attempts.for_concept(ref, state["concept_id"])]
         return list(dict.fromkeys([*history, *state.get("asked", [])]))
 
+    async def _move_on(
+        self, ref: SubjectRef, profile: UserProfile, state: dict[str, Any], intent: ReplyIntent, today: date
+    ) -> AsyncIterator[str | OutboundReply]:
+        """Leave the pending check without grading or recording it, then do what was asked."""
+        self._trace(ref, "intent", "move_on", {"concept_id": state.get("concept_id"), "topic": intent.topic})
+        state.update(phase=PHASE_CHOOSE_TOPIC, verify=False)
+        yield OutboundReply(f"Leaving the check on '{state.get('title', 'this topic')}' (not counted).")
+        async for part in self._choose(ref, profile, state, intent.topic or "next", today):
+            yield part
+
+    def _still_pending(self, ref: SubjectRef, state: dict[str, Any], kind: ReplyKind, text: str) -> OutboundReply:
+        """Not an answer: say so, nothing is recorded, and the same check stays open."""
+        self._trace(ref, "intent", kind.value, {"concept_id": state.get("concept_id"), "chars": len(text)})
+        prompt = state["question"]["prompt"]
+        return OutboundReply(f"{PENDING_LEADS[kind]}\n\nCheck question: {prompt}", buttons=PENDING_BUTTONS)
+
     async def _check_answer(
         self, ref: SubjectRef, state: dict[str, Any], answer: str
     ) -> AsyncIterator[str | OutboundReply]:
@@ -305,6 +346,10 @@ class TeachingHandler:
             )
             return
         result = await self._assessor.grade(question, answer)
+        context = (question.prompt, *question.rubric.required_ideas, state.get("chunk", ""))
+        if not result.attempted and looks_unrelated(answer, *context):  # both must agree: see reply_intent
+            yield self._still_pending(ref, state, ReplyKind.OFF_TOPIC, answer)
+            return
         feedback = format_feedback(result)
         self._record_grade(ref, concept_id, question, answer, result, feedback)
         verified = state.get("verify")

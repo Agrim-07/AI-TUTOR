@@ -147,6 +147,7 @@ class GradeResult:
     verdict: Verdict
     judgements: tuple[IdeaJudgement, ...]
     misconception: str | None = None
+    attempted: bool = True  # False: the grader thinks the text is not an attempt to answer at all
 
     @property
     def missing_ideas(self) -> list[str]:
