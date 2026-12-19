@@ -36,8 +36,10 @@ class LLMProvider(ABC):
     """
 
     @abstractmethod
-    async def complete(self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2) -> str:
-        """Return the full completion text."""
+    async def complete(
+        self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2, json_mode: bool = False
+    ) -> str:
+        """Return the full completion text; ``json_mode`` asks the model for a single JSON object."""
 
     @abstractmethod
     def stream(self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2) -> AsyncIterator[str]:

@@ -1,0 +1,33 @@
+"""Test doubles: a scripted LLM so no test ever calls a real model or the network."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+
+from tutor.llm.base import ChatMessage, LLMProvider
+
+
+class ScriptedLLM(LLMProvider):
+    """Returns queued responses in order and records every call."""
+
+    def __init__(self, completions: list[str] | None = None, stream_text: str = "") -> None:
+        self.completions = list(completions or [])
+        self.stream_text = stream_text
+        self.calls: list[tuple[str, str, list[ChatMessage]]] = []
+
+    async def complete(
+        self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2, json_mode: bool = False
+    ) -> str:
+        self.calls.append(("complete", model_id, list(messages)))
+        return self.completions.pop(0)
+
+    async def stream(
+        self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2
+    ) -> AsyncIterator[str]:
+        self.calls.append(("stream", model_id, list(messages)))
+        for word in self.stream_text.split(" "):
+            yield word + " "
+
+    async def embed(self, model_id: str, texts: Sequence[str]) -> list[list[float]]:
+        self.calls.append(("embed", model_id, []))
+        return [[float(len(t))] for t in texts]
