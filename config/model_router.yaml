@@ -14,7 +14,7 @@ jobs:
   routing: fast
   assessment: assessor
   guardrail: small
-  pyq_mapping: strong     # spec: the strong model decides whether a question is in the target scope
+  pyq_mapping: mapper     # the strong model except on the small tier (see 'mapper' below)
   topic_matching: small   # measured: llama3.2:3b maps jargon to syllabus topics far better than qwen2.5:3b
   embedding: embed
 
@@ -31,6 +31,7 @@ models:
       verifier: llama3.2:3b
       assessor: llama3.2:3b
       small: llama3.2:3b
+      mapper: llama3.2:3b   # measured: 17/17 scope and all topics right; qwen2.5:3b misplaced 2 (user-approved)
       embed: nomic-embed-text
     default:          # 7B default; partially offloaded to CPU on a 4 GB GPU
       strong: qwen2.5:7b
@@ -39,6 +40,7 @@ models:
       verifier: llama3.2:3b
       assessor: llama3.2:3b
       small: llama3.2:3b
+      mapper: qwen2.5:7b
       embed: nomic-embed-text
     quality:          # slower; two 8B families so writer != verifier
       strong: qwen3:8b
@@ -47,6 +49,7 @@ models:
       verifier: llama3.1:8b
       assessor: llama3.1:8b
       small: llama3.2:3b
+      mapper: qwen3:8b
       embed: nomic-embed-text
   bedrock:
     # Placeholders only: real ids come from BEDROCK_*_MODEL_ID env vars, because
@@ -58,6 +61,7 @@ models:
       verifier: ${BEDROCK_VERIFIER_MODEL_ID}
       assessor: ${BEDROCK_FAST_MODEL_ID}
       small: ${BEDROCK_SMALL_MODEL_ID}
+      mapper: ${BEDROCK_STRONG_MODEL_ID}
       embed: ${BEDROCK_EMBED_MODEL_ID}
   openai_compatible:
     # Hosted, all roles. Ids come from OPENAI_*_MODEL_ID in .env. Every tier uses the same ids;
@@ -69,6 +73,7 @@ models:
       verifier: ${OPENAI_VERIFIER_MODEL_ID}
       assessor: ${OPENAI_VERIFIER_MODEL_ID}
       small: ${OPENAI_SMALL_MODEL_ID}
+      mapper: ${OPENAI_STRONG_MODEL_ID}
       embed: ${OPENAI_EMBED_MODEL_ID}
     default: *openai_roles
     quality: *openai_roles
