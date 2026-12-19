@@ -5,6 +5,8 @@ const chat = document.getElementById("chat");
 const form = document.getElementById("composer");
 const input = document.getElementById("input");
 const sendButton = document.getElementById("send");
+const fileInput = document.getElementById("file");
+const attachButton = document.getElementById("attach");
 
 function userId() {
   let id = localStorage.getItem("tutor_user_id");
@@ -56,43 +58,137 @@ function handleEvent(event, ctx) {
   chat.scrollTop = chat.scrollHeight;
 }
 
-async function send(text) {
-  if (text) addBubble("me", text);
+async function readEvents(res, ctx) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const frame = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      if (frame.startsWith("data: ")) handleEvent(JSON.parse(frame.slice(6)), ctx);
+    }
+  }
+}
+
+async function post(url, init, waitingText) {
   sendButton.disabled = true;
-  const ctx = { streaming: null, thinking: text ? addBubble("tutor thinking", "Thinking… (local model; the first reply can take up to a minute)") : null };
+  const ctx = { streaming: null, thinking: waitingText ? addBubble("tutor thinking", waitingText) : null };
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: userId(), message: text }),
-    });
+    const res = await fetch(url, init);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      addBubble("tutor", body.detail || "Request failed (" + res.status + ").");
+      addBubble("tutor", typeof body.detail === "string" ? body.detail : "Request failed (" + res.status + ").");
       return;
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let cut;
-      while ((cut = buffer.indexOf("\n\n")) >= 0) {
-        const frame = buffer.slice(0, cut);
-        buffer = buffer.slice(cut + 2);
-        if (frame.startsWith("data: ")) handleEvent(JSON.parse(frame.slice(6)), ctx);
-      }
-    }
+    await readEvents(res, ctx);
   } catch (err) {
     addBubble("tutor", "Connection problem. Is the tutor still running?");
   } finally {
     clearThinking(ctx);
     sendButton.disabled = false;
     input.focus();
+    refreshPanel();
   }
 }
+
+function send(text) {
+  if (text) addBubble("me", text);
+  return post("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId(), message: text }),
+  }, text ? "Thinking… (local model; the first reply can take up to a minute)" : null);
+}
+
+function uploadFile(file) {
+  addBubble("me", "📎 " + file.name);
+  const form = new FormData();
+  form.append("user_id", userId());
+  form.append("file", file);
+  return post("/api/upload", { method: "POST", body: form }, "Reading your syllabus…");
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function layerClass(layer) {
+  const letter = (layer || "").charAt(0);
+  return "ABCD".includes(letter) && layer.charAt(1) === ":" ? "layer" + letter : "";
+}
+
+function renderMap(map) {
+  const root = document.getElementById("tab-map");
+  root.replaceChildren();
+  if (!map) { root.append(el("div", "muted", "No syllabus yet.")); return; }
+  const c = map.counts;
+  root.append(el("div", "muted small", `${c.total} concepts · ${c["taught"] + c["practised"]} covered · progress and retention shown separately`));
+  for (const unit of map.units) {
+    root.append(el("div", "unit", unit.unit));
+    for (const topic of unit.topics) {
+      root.append(el("div", "topic", topic.topic));
+      for (const concept of topic.concepts) {
+        if (!concept.subtopic && topic.concepts.length === 1 && concept.progress === "not started") continue;
+        const row = el("div", "concept");
+        row.append(el("span", "", concept.subtopic || "(whole topic)"));
+        const tags = el("span", "tags");
+        if (concept.origin !== "official") tags.append(el("span", "tag origin", concept.origin));
+        tags.append(el("span", "tag " + concept.progress.replace(" ", "-"), concept.progress));
+        tags.append(el("span", "tag " + layerClass(concept.layer), concept.layer.startsWith("not") ? "layer ?" : concept.layer.slice(0, 1)));
+        row.append(tags);
+        root.append(row);
+      }
+    }
+  }
+}
+
+function renderPlan(plan) {
+  const root = document.getElementById("tab-plan");
+  root.replaceChildren();
+  if (!plan) { root.append(el("div", "muted", "No plan yet.")); return; }
+  for (const note of plan.notes) root.append(el("div", "muted small", note));
+  for (const day of plan.days.slice(0, 14)) {
+    root.append(el("div", "day", new Date(day.day + "T00:00").toDateString()));
+    for (const item of day.items) {
+      root.append(el("div", "item", `${item.kind === "learn" ? "📖" : item.kind === "skim" ? "👀" : "🔁"} ${item.title} · ${item.minutes}m`));
+    }
+  }
+  if (plan.skipped.length) root.append(el("div", "muted small", "Skipped for time: " + plan.skipped.join(", ")));
+}
+
+async function refreshPanel() {
+  try {
+    const res = await fetch("/api/subject?user_id=" + encodeURIComponent(userId()));
+    if (!res.ok) return;
+    const view = await res.json();
+    document.getElementById("subject-badge").textContent = view.active || "";
+    document.getElementById("analysis").textContent = view.active ? "Deep analysis: " + (view.analysis || "none") : "";
+    renderMap(view.map);
+    renderPlan(view.plan);
+  } catch (err) { /* panel is optional */ }
+}
+
+for (const tab of document.querySelectorAll(".tabs button")) {
+  tab.addEventListener("click", () => {
+    for (const other of document.querySelectorAll(".tabs button")) other.classList.toggle("active", other === tab);
+    document.getElementById("tab-map").hidden = tab.dataset.tab !== "map";
+    document.getElementById("tab-plan").hidden = tab.dataset.tab !== "plan";
+  });
+}
+
+attachButton.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  if (fileInput.files.length) uploadFile(fileInput.files[0]);
+  fileInput.value = "";
+});
 
 form.addEventListener("submit", (e) => {
   e.preventDefault();

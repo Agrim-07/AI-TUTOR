@@ -6,6 +6,7 @@ can depend on them without creating cycles (DIP: details depend on the domain).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -152,12 +153,189 @@ class GradeResult:
         return [j.idea for j in self.judgements if not j.present]
 
 
-@dataclass
-class MasteryRecord:
-    """Per-subtopic mastery with timestamps (feeds planner and Phase 2 SRS)."""
+SUBJECT_CODE_MAX = 40
+SLUG_MAX = 60
+_SPACES = re.compile(r"\s+")
+_NON_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def slugify(text: str) -> str:
+    """Lower-case ASCII slug used to build stable concept ids."""
+    return _NON_SLUG.sub("-", text.lower()).strip("-")[:SLUG_MAX] or "x"
+
+
+def normalize_subject_code(code: str) -> str:
+    """Canonical form of a subject code: upper case, single spaces ('tcs  514' -> 'TCS 514')."""
+    return _SPACES.sub(" ", code.strip().upper())
+
+
+def make_scope(institution: str = "", course: str = "", syllabus_version: str = "") -> str:
+    """Build the scope qualifier that separates same-code subjects across institutions/courses/versions."""
+    parts = [("inst", institution), ("course", course), ("v", syllabus_version)]
+    return "|".join(f"{k}={_SPACES.sub(' ', v.strip().lower())}" for k, v in parts if v.strip())
+
+
+@dataclass(frozen=True)
+class SubjectRef:
+    """Identity of one learner's subject. Every learning-data row is keyed by this (P08 isolation).
+
+    Subjects are identified by CODE, never by name: two subjects may share a name.
+    """
 
     user_id: str
-    topic_id: str
-    score: float
+    subject_code: str
+    scope: str = ""
+
+    def __post_init__(self) -> None:
+        code = normalize_subject_code(self.subject_code)
+        if not self.user_id.strip():
+            raise ValueError("user_id is required")
+        if not code or len(code) > SUBJECT_CODE_MAX:
+            raise ValueError("subject_code is required (max 40 characters)")
+        object.__setattr__(self, "subject_code", code)
+
+
+class SubjectKind(StrEnum):
+    """College subject (by code) or exam stage."""
+
+    COLLEGE = "college"
+    EXAM = "exam"
+
+
+@dataclass(frozen=True)
+class Subject:
+    """A registered subject for a learner."""
+
+    ref: SubjectRef
+    kind: SubjectKind
+    title: str = ""
+    institution: str = ""
+    course: str = ""
+    syllabus_version: str = ""
+
+
+class ConceptOrigin(StrEnum):
+    """Provenance of a concept in the combined scope."""
+
+    OFFICIAL = "official"
+    TAUGHT_IN_CLASS = "taught-in-class"
+    LEARNER_REQUEST = "learner-request"  # outside the syllabus; taught only on explicit request
+
+
+@dataclass(frozen=True)
+class Concept:
+    """The central learning entity (under unit > topic > subtopic).
+
+    Assessments, misconceptions, memory layers and revision schedules all reference a concept.
+    """
+
+    concept_id: str
+    unit: str
+    topic: str
+    subtopic: str = ""
+    origin: ConceptOrigin = ConceptOrigin.OFFICIAL
+    weightage: float = 0.0
+    prerequisites: tuple[str, ...] = ()
+    depth: str = ""
+    est_minutes: int = 0
+
+    @property
+    def title(self) -> str:
+        """Most specific name of the concept."""
+        return self.subtopic or self.topic
+
+
+class ProgressStatus(StrEnum):
+    """What has been covered (kept separate from retained understanding)."""
+
+    NOT_STARTED = "not started"
+    TAUGHT = "taught"
+    PRACTISED = "practised"
+
+
+class MemoryLayer(StrEnum):
+    """Retained understanding per concept (P05). Needs evidence from two or more answers over time."""
+
+    UNKNOWN = "not enough evidence"
+    A = "A: consistent"
+    B = "B: mostly correct"
+    C = "C: frequently wrong"
+    D = "D: persistent misunderstanding"
+
+
+@dataclass
+class MasteryRecord:
+    """Per-concept mastery: the single source of truth for progress and memory layer."""
+
+    subject: SubjectRef
+    concept_id: str
+    score: float = 0.0
     attempts: int = 0
+    progress: ProgressStatus = ProgressStatus.NOT_STARTED
+    layer: MemoryLayer = MemoryLayer.UNKNOWN
+    layer_reason: str = ""
     updated_at: datetime = field(default_factory=utc_now)
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One answered check question (evidence for memory layers)."""
+
+    subject: SubjectRef
+    concept_id: str
+    question: str
+    answer: str
+    verdict: Verdict | None
+    reasoning_ok: bool | None = None
+    misconception: str | None = None
+    created_at: datetime = field(default_factory=utc_now)
+
+
+@dataclass(frozen=True)
+class MisconceptionRecord:
+    """P01: a wrong or partial answer. Never deleted; resolution only schedules retention checks."""
+
+    subject: SubjectRef
+    concept_id: str
+    student_response: str
+    verdict: Verdict
+    misconception: str
+    correction: str
+    created_at: datetime = field(default_factory=utc_now)
+    record_id: int | None = None
+    resolved_at: datetime | None = None
+    retention_check_due: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ReviewItem:
+    """Spaced-revision state for one concept (scheduler state is opaque JSON)."""
+
+    subject: SubjectRef
+    concept_id: str
+    due_at: datetime
+    state: dict = field(default_factory=dict)
+    deferrals: int = 0
+
+
+DEFAULT_TIMEZONE = "Asia/Kolkata"
+DEFAULT_INACTIVITY_MINUTES = 30
+
+
+@dataclass
+class UserSettings:
+    """Per-user preferences that are not part of the learner profile."""
+
+    user_id: str
+    timezone: str = DEFAULT_TIMEZONE
+    inactivity_minutes: int = DEFAULT_INACTIVITY_MINUTES
+    active_subject_code: str | None = None
+    active_scope: str = ""
+    last_active_at: datetime | None = None
+    session_no: int = 0
+
+    def active_subject(self) -> SubjectRef | None:
+        """The subject the user is currently studying, if any."""
+        if not self.active_subject_code:
+            return None
+        return SubjectRef(self.user_id, self.active_subject_code, self.active_scope)

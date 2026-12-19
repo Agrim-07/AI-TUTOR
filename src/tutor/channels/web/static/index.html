@@ -8,14 +8,32 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand">❄ Winter Study Tutor</div>
-    <div class="tagline">Make your winter break count before the next semester</div>
+    <div>
+      <div class="brand">❄ Winter Study Tutor</div>
+      <div class="tagline">Make your winter break count before the next semester</div>
+    </div>
+    <div id="subject-badge" class="badge" title="Active subject"></div>
   </header>
-  <main id="chat" class="chat" aria-live="polite"></main>
-  <form id="composer" class="composer" autocomplete="off">
-    <input id="input" type="text" maxlength="4000" placeholder="Type your answer…" aria-label="Message">
-    <button id="send" type="submit">Send</button>
-  </form>
+  <div class="layout">
+    <section class="chat-col">
+      <main id="chat" class="chat" aria-live="polite"></main>
+      <form id="composer" class="composer" autocomplete="off">
+        <input id="file" type="file" accept=".pdf,.txt,.md" hidden>
+        <button id="attach" type="button" title="Upload syllabus (PDF/TXT)" aria-label="Upload file">📎</button>
+        <input id="input" type="text" maxlength="4000" placeholder="Type your answer…" aria-label="Message">
+        <button id="send" type="submit">Send</button>
+      </form>
+    </section>
+    <aside class="panel" aria-label="Subject overview">
+      <nav class="tabs">
+        <button type="button" data-tab="map" class="active">Knowledge map</button>
+        <button type="button" data-tab="plan">Plan</button>
+      </nav>
+      <div id="analysis" class="muted small"></div>
+      <div id="tab-map" class="tab"></div>
+      <div id="tab-plan" class="tab" hidden></div>
+    </aside>
+  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>

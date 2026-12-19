@@ -6,12 +6,26 @@
       "there is no top element to remove when the stack is empty",
       "the pop fails or reports an error (underflow) instead of returning an element"
     ],
-    "misconceptions": ["popping an empty stack returns the bottom element"],
+    "misconceptions": [
+      "popping an empty stack returns the bottom element"
+    ],
     "answers": [
-      {"label": "understood", "text": "There's nothing on top to take, like reaching for a plate when the pile is empty, so the operation fails with an underflow error."},
-      {"label": "understood", "text": "Stack underflow: since no item exists at the top, pop can't give anything back and raises an error."},
-      {"label": "partly understood", "text": "The stack has no items in it so there is nothing there."},
-      {"label": "misunderstood", "text": "It returns the bottom element of the stack instead."}
+      {
+        "label": "understood",
+        "text": "There's nothing on top to take, like reaching for a plate when the pile is empty, so the operation fails with an underflow error."
+      },
+      {
+        "label": "understood",
+        "text": "Stack underflow: since no item exists at the top, pop can't give anything back and raises an error."
+      },
+      {
+        "label": "partly understood",
+        "text": "The stack has no items in it so there is nothing there."
+      },
+      {
+        "label": "misunderstood",
+        "text": "It returns the bottom element of the stack instead."
+      }
     ]
   },
   {
@@ -21,11 +35,22 @@
       "FCFS runs processes strictly in order of arrival",
       "a later process must wait for all earlier processes to finish"
     ],
-    "misconceptions": ["FCFS runs the shortest job first"],
+    "misconceptions": [
+      "FCFS runs the shortest job first"
+    ],
     "answers": [
-      {"label": "understood", "text": "It's like a queue at a ticket counter: whoever came first is served first, so the late short job waits behind everyone who arrived before it, however long they take."},
-      {"label": "partly understood", "text": "Because it arrived last, so it is at the back of the line."},
-      {"label": "misunderstood", "text": "It doesn't wait long, FCFS picks the shortest process first."}
+      {
+        "label": "understood",
+        "text": "It's like a queue at a ticket counter: whoever came first is served first, so the late short job waits behind everyone who arrived before it, however long they take."
+      },
+      {
+        "label": "partly understood",
+        "text": "Because it arrived last, so it is at the back of the line."
+      },
+      {
+        "label": "misunderstood",
+        "text": "It doesn't wait long, FCFS picks the shortest process first."
+      }
     ]
   },
   {
@@ -35,11 +60,43 @@
       "the most recent action is the first one undone",
       "actions are added and removed only from one end (the top)"
     ],
-    "misconceptions": ["the oldest action is undone first"],
+    "misconceptions": [
+      "the oldest action is undone first"
+    ],
     "answers": [
-      {"label": "understood", "text": "Undo should reverse whatever you did last, and a stack hands back the newest item first since you only push and pop at the top."},
-      {"label": "partly understood", "text": "Because the last thing you did gets undone first."},
-      {"label": "misunderstood", "text": "A stack keeps actions in order so undo removes your first action first."}
+      {
+        "label": "understood",
+        "text": "Undo should reverse whatever you did last, and a stack hands back the newest item first since you only push and pop at the top."
+      },
+      {
+        "label": "partly understood",
+        "text": "Because the last thing you did gets undone first."
+      },
+      {
+        "label": "misunderstood",
+        "text": "A stack keeps actions in order so undo removes your first action first."
+      }
+    ]
+  },
+  {
+    "id": "os-memory-live-miss",
+    "note": "Live Stage 3 miss (llama3.2:3b): 'crash' credited to the wrong idea; crash idea marked absent.",
+    "question": "What would happen if the OS was not able to manage memory effectively for a program?",
+    "required_ideas": [
+      "The OS manages memory allocation",
+      "Inefficient memory management can cause program crashes",
+      "Programs may not run smoothly"
+    ],
+    "misconceptions": [],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "the program might not get enough memory, so it could run slowly, crash, or overwrite other programs' memory"
+      },
+      {
+        "label": "partly understood",
+        "text": "the program would run slowly"
+      }
     ]
   }
 ]

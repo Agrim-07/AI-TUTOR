@@ -3,32 +3,39 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from datetime import datetime
 
 import httpx
 import uvicorn
 from fastapi import FastAPI
 
+from tutor.analysis.deep_analysis import DeepAnalyzer
 from tutor.assessment.assessor import Assessor
 from tutor.channels.web.server import create_web_app
 from tutor.config.settings import Settings, get_settings
+from tutor.core.jobs import AsyncioJobRunner, JobRunner
+from tutor.core.plan_service import PlanService
+from tutor.core.subject_setup import SubjectSetup
+from tutor.core.syllabus_service import SyllabusService
+from tutor.core.teaching_handler import TeachingHandler
 from tutor.core.tutor_service import TutorService
+from tutor.curriculum.exam_config import ExamCatalog
+from tutor.domain.models import utc_now
+from tutor.ingestion.topic_extractor import LLMTopicExtractor
 from tutor.llm.base import LLMProvider
 from tutor.llm.ollama_provider import OllamaProvider
 from tutor.llm.router import Job, ModelRouter
 from tutor.logging_setup import configure_logging
 from tutor.profile.flow import ProfileFlow
-from tutor.repositories.sqlite import (
-    SQLiteDatabase,
-    SQLiteMasteryRepository,
-    SQLiteProfileRepository,
-    SQLiteSessionStateRepository,
-    SQLiteTraceRepository,
-)
+from tutor.repositories import sqlite as repo
+from tutor.storage.base import LocalBlobStorage
 from tutor.teaching.writer import Writer
 
 logger = logging.getLogger(__name__)
 
 LLM_TIMEOUT_SECONDS = 300.0
+MB = 1024 * 1024
 
 
 def build_llm(settings: Settings) -> LLMProvider:
@@ -51,22 +58,63 @@ def build_router(settings: Settings) -> ModelRouter:
     )
 
 
-def build_tutor(settings: Settings, llm: LLMProvider | None = None) -> TutorService:
-    """Wire the tutor core from settings; ``llm`` can be injected (tests)."""
-    llm = llm or build_llm(settings)
-    return _wire(settings, llm, build_router(settings))
+def build_tutor(
+    settings: Settings,
+    llm: LLMProvider | None = None,
+    jobs: JobRunner | None = None,
+    clock: Callable[[], datetime] = utc_now,
+) -> TutorService:
+    """Wire the tutor core from settings; llm, jobs and clock can be injected (tests)."""
+    return _wire(settings, llm or build_llm(settings), build_router(settings), jobs or AsyncioJobRunner(), clock)
 
 
-def _wire(settings: Settings, llm: LLMProvider, router: ModelRouter) -> TutorService:
-    db = SQLiteDatabase(settings.sqlite_path)
-    return TutorService(
-        profiles=SQLiteProfileRepository(db),
-        sessions=SQLiteSessionStateRepository(db),
-        mastery=SQLiteMasteryRepository(db),
-        traces=SQLiteTraceRepository(db),
-        profile_flow=ProfileFlow(),
+def _wire(
+    settings: Settings, llm: LLMProvider, router: ModelRouter, jobs: JobRunner, clock: Callable[[], datetime]
+) -> TutorService:
+    db = repo.SQLiteDatabase(settings.sqlite_path)
+    concepts, mastery = repo.SQLiteConceptRepository(db), repo.SQLiteMasteryRepository(db)
+    artifacts, user_settings = repo.SQLiteArtifactRepository(db), repo.SQLiteUserSettingsRepository(db)
+    plans = PlanService(concepts, mastery, artifacts)
+    syllabus = SyllabusService(
+        concepts=concepts,
+        documents=repo.SQLiteDocumentRepository(db),
+        artifacts=artifacts,
+        storage=LocalBlobStorage(settings.data_dir / "uploads"),
+        extractor=LLMTopicExtractor(llm, router),
+        analyzer=DeepAnalyzer(llm, router, concepts, artifacts),
+        jobs=jobs,
+        max_upload_bytes=settings.max_upload_mb * MB,
+    )
+    teaching = TeachingHandler(
+        states=repo.SQLiteSubjectStateRepository(db),
+        concepts=concepts,
+        mastery=mastery,
+        attempts=repo.SQLiteAttemptRepository(db),
+        misconceptions=repo.SQLiteMisconceptionRepository(db),
+        traces=repo.SQLiteTraceRepository(db),
+        plans=plans,
         writer=Writer(llm, router),
         assessor=Assessor(llm, router),
+    )
+    subjects = SubjectSetup(
+        repo.SQLiteSubjectRepository(db),
+        concepts,
+        user_settings,
+        ExamCatalog.from_dir(settings.exams_dir),
+        settings.samples_dir,
+    )
+    return TutorService(
+        profiles=repo.SQLiteProfileRepository(db),
+        sessions=repo.SQLiteSessionStateRepository(db),
+        settings=user_settings,
+        concepts=concepts,
+        mastery=mastery,
+        profile_flow=ProfileFlow(),
+        subjects=subjects,
+        syllabus=syllabus,
+        plans=plans,
+        teaching=teaching,
+        clock=clock,
     )
 
 
@@ -76,8 +124,9 @@ def create_app() -> FastAPI:
     configure_logging(settings.log_level)
     llm, router = build_llm(settings), build_router(settings)
     warm = [router.model_for(Job.TEACHING), router.model_for(Job.ASSESSMENT)]
+    tutor = _wire(settings, llm, router, AsyncioJobRunner(), utc_now)
     return create_web_app(
-        _wire(settings, llm, router), settings.max_message_chars, on_startup=lambda: llm.warm_up(warm)
+        tutor, settings.max_message_chars, settings.max_upload_mb * MB, on_startup=lambda: llm.warm_up(warm)
     )
 
 

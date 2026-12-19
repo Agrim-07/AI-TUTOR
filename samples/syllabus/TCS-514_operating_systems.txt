@@ -1,0 +1,29 @@
+Demo Institute of Technology (sample data for the demo; not a real institution's syllabus)
+B.Tech Computer Science and Engineering, Semester V
+Subject Code: TCS 514
+Subject Title: Operating Systems
+Syllabus version: 2025
+
+UNIT I: Introduction and Processes (8 Hours)
+Operating system concepts: functions of an OS, OS structure, system calls; Process concept: process states, process control block, context switch; Threads: user and kernel threads, multithreading models
+
+UNIT II: CPU Scheduling (8 Hours)
+Scheduling criteria; Scheduling algorithms: FCFS, SJF, priority scheduling, round robin, multilevel queue; Evaluation using Gantt charts, waiting time and turnaround time
+
+UNIT III: Process Synchronization and Deadlocks (10 Hours)
+Critical section problem; Synchronization tools: Peterson's solution, semaphores, monitors; Classical problems: producer-consumer, readers-writers, dining philosophers; Deadlocks: necessary conditions, resource allocation graph, deadlock prevention, avoidance using the banker's algorithm, detection and recovery
+
+UNIT IV: Memory Management (8 Hours)
+Contiguous allocation, fragmentation; Paging: page table, TLB, multilevel paging; Segmentation; Virtual memory: demand paging, page replacement (FIFO, optimal, LRU), thrashing
+
+UNIT V: Storage and File Systems (6 Hours)
+File concept and access methods; Directory structure; Disk scheduling: FCFS, SSTF, SCAN, C-SCAN; Free-space management
+
+Text Books
+1. Silberschatz, Galvin and Gagne, Operating System Concepts
+Reference Books
+1. Andrew S. Tanenbaum, Modern Operating Systems
+2. Remzi H. Arpaci-Dusseau and Andrea C. Arpaci-Dusseau, Operating Systems: Three Easy Pieces (free online textbook)
+
+Course Outcomes
+CO1: Explain the role of an operating system.

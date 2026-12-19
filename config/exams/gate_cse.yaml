@@ -1,0 +1,103 @@
+# Exam curriculum = configuration, not code. Copy this file to add another exam.
+# Topic list condensed from the GATE CS & IT syllabus (gate2025/gate2026 era). VERIFY against the
+# official GATE organising-institute brochure before relying on it.
+# weight_hint values are INDICATIVE marks per section from public paper analyses; once PYQs are
+# mapped (Stage 6), topic frequency from the user's own PYQs replaces them.
+code: GATE CSE
+exam: GATE
+stage: CS - Computer Science and Information Technology
+aliases: [gate cse, gate cs, gate computer science, gate cs/it, gate cs it]
+pattern:
+  description: >-
+    3-hour computer-based test, 65 questions, 100 marks; General Aptitude is 15 marks.
+    Question types: MCQ, MSQ and NAT. Negative marking applies to MCQs only
+    (1/3 mark for 1-mark MCQs, 2/3 mark for 2-mark MCQs); none for MSQ or NAT.
+  mark_bands: [1, 2]
+  negative_marking: true
+units:
+  - title: General Aptitude
+    weight_hint: 15
+    topics:
+      - {title: Verbal aptitude, subtopics: [grammar, vocabulary, reading comprehension]}
+      - {title: Quantitative aptitude, subtopics: [data interpretation, ratios and percentages, permutations and combinations]}
+      - {title: Analytical and spatial aptitude}
+  - title: Engineering Mathematics
+    weight_hint: 13
+    topics:
+      - {title: Discrete mathematics, subtopics: [propositional and first-order logic, sets relations and functions, groups, graphs, combinatorics]}
+      - {title: Linear algebra, subtopics: [matrices and determinants, systems of linear equations, eigenvalues and eigenvectors, LU decomposition]}
+      - {title: Calculus, subtopics: [limits continuity and differentiability, maxima and minima, mean value theorem, integration]}
+      - {title: Probability and statistics, subtopics: [random variables, distributions, conditional probability and Bayes theorem]}
+  - title: Digital Logic
+    weight_hint: 5
+    topics:
+      - {title: Boolean algebra}
+      - {title: Combinational and sequential circuits}
+      - {title: Minimization}
+      - {title: Number representations and computer arithmetic}
+  - title: Computer Organization and Architecture
+    weight_hint: 9
+    topics:
+      - {title: Machine instructions and addressing modes}
+      - {title: ALU data-path and control unit}
+      - {title: Instruction pipelining and pipeline hazards}
+      - {title: Memory hierarchy, subtopics: [cache, main memory, secondary storage]}
+      - {title: I/O interface, subtopics: [interrupt mode, DMA mode]}
+  - title: Programming and Data Structures
+    weight_hint: 11
+    topics:
+      - {title: Programming in C}
+      - {title: Recursion}
+      - {title: Arrays stacks queues and linked lists}
+      - {title: Trees binary search trees and binary heaps}
+      - {title: Graphs}
+  - title: Algorithms
+    weight_hint: 9
+    topics:
+      - {title: Searching sorting and hashing}
+      - {title: Asymptotic worst-case time and space complexity}
+      - {title: Algorithm design techniques, subtopics: [greedy, dynamic programming, divide-and-conquer]}
+      - {title: Graph traversals minimum spanning trees and shortest paths}
+  - title: Theory of Computation
+    weight_hint: 9
+    topics:
+      - {title: Regular expressions and finite automata}
+      - {title: Context-free grammars and push-down automata}
+      - {title: Regular and context-free languages and pumping lemma}
+      - {title: Turing machines and undecidability}
+  - title: Compiler Design
+    weight_hint: 5
+    topics:
+      - {title: Lexical analysis parsing and syntax-directed translation}
+      - {title: Runtime environments}
+      - {title: Intermediate code generation}
+      - {title: Local optimisation and data flow analyses}
+  - title: Operating System
+    weight_hint: 9
+    topics:
+      - {title: System calls processes threads and inter-process communication}
+      - {title: Concurrency and synchronization}
+      - {title: Deadlock}
+      - {title: CPU and I/O scheduling}
+      - {title: Memory management and virtual memory}
+      - {title: File systems}
+  - title: Databases
+    weight_hint: 8
+    topics:
+      - {title: ER-model}
+      - {title: Relational model, subtopics: [relational algebra, tuple calculus, SQL]}
+      - {title: Integrity constraints and normal forms}
+      - {title: File organization and indexing, subtopics: [B and B+ trees]}
+      - {title: Transactions and concurrency control}
+  - title: Computer Networks
+    weight_hint: 8
+    topics:
+      - {title: Layering concepts, subtopics: [OSI and TCP/IP protocol stacks]}
+      - {title: Packet circuit and virtual circuit switching}
+      - {title: Data link layer, subtopics: [framing, error detection, MAC, Ethernet bridging]}
+      - {title: Routing protocols, subtopics: [shortest path, flooding, distance vector, link state]}
+      - {title: IP addressing and fragmentation, subtopics: [IPv4, CIDR notation, ARP, DHCP, ICMP, NAT]}
+      - {title: Transport layer, subtopics: [flow control, congestion control, UDP, TCP, sockets]}
+      - {title: Application layer protocols, subtopics: [DNS, SMTP, HTTP, FTP, Email]}
+references:
+  - Official GATE CS & IT syllabus brochure (organising institute website)

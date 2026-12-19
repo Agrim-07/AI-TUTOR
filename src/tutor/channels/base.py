@@ -8,7 +8,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,14 @@ class TutorPort(Protocol):
 
     def handle(self, message: InboundMessage) -> AsyncIterator[str | OutboundReply]:
         """Stream text deltas, then zero or more structured replies."""
+        ...
+
+    def upload(self, user_id: str, filename: str, data: bytes) -> AsyncIterator[str | OutboundReply]:
+        """Ingest an uploaded document for the active subject."""
+        ...
+
+    def subject_view(self, user_id: str) -> dict[str, Any]:
+        """Knowledge map, plan and subjects of the active subject."""
         ...
 
 

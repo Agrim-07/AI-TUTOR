@@ -31,3 +31,18 @@ class ScriptedLLM(LLMProvider):
     async def embed(self, model_id: str, texts: Sequence[str]) -> list[list[float]]:
         self.calls.append(("embed", model_id, []))
         return [[float(len(t))] for t in texts]
+
+
+class RecordingJobRunner:
+    """JobRunner double: records submitted jobs and runs them only when asked."""
+
+    def __init__(self) -> None:
+        self.jobs: list[tuple[str, object]] = []
+
+    async def submit(self, name, job) -> None:
+        self.jobs.append((name, job))
+
+    async def run_all(self) -> None:
+        jobs, self.jobs = self.jobs, []
+        for _, job in jobs:
+            await job()

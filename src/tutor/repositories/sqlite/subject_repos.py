@@ -1,0 +1,331 @@
+"""Subject-scoped SQLite repositories. Every query is filtered by (user_id, subject_code, scope)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from tutor.domain.models import (
+    Attempt,
+    Concept,
+    ConceptOrigin,
+    MasteryRecord,
+    MemoryLayer,
+    MisconceptionRecord,
+    ProgressStatus,
+    ReviewItem,
+    SubjectRef,
+    Verdict,
+)
+from tutor.repositories.base import (
+    ArtifactRepository,
+    AttemptRepository,
+    ConceptRepository,
+    DocumentRepository,
+    MasteryRepository,
+    MisconceptionRepository,
+    ReviewRepository,
+    SubjectStateRepository,
+)
+from tutor.repositories.sqlite.database import SQLiteDatabase
+
+SCOPED = "user_id = ? AND subject_code = ? AND scope = ?"
+
+
+def _key(ref: SubjectRef) -> tuple[str, str, str]:
+    return (ref.user_id, ref.subject_code, ref.scope)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _dt(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+class _Scoped:
+    """Shared constructor for subject-scoped repositories."""
+
+    def __init__(self, db: SQLiteDatabase) -> None:
+        self._db = db
+
+
+class SQLiteConceptRepository(_Scoped, ConceptRepository):
+    """Concepts of one subject."""
+
+    _COLUMNS = "concept_id, unit, topic, subtopic, origin, weightage, prerequisites, depth, est_minutes"
+
+    def upsert_many(self, ref: SubjectRef, concepts: list[Concept]) -> None:
+        """Insert or update concepts, keeping their original position."""
+        with self._db.connect() as conn:
+            start = conn.execute(f"SELECT COUNT(*) FROM concepts WHERE {SCOPED}", _key(ref)).fetchone()[0]
+            for offset, c in enumerate(concepts):
+                conn.execute(
+                    "INSERT INTO concepts (user_id, subject_code, scope, concept_id, unit, topic, subtopic, origin,"
+                    " weightage, prerequisites, depth, est_minutes, position) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                    " ON CONFLICT (user_id, subject_code, scope, concept_id) DO UPDATE SET unit=excluded.unit,"
+                    " topic=excluded.topic, subtopic=excluded.subtopic, origin=excluded.origin,"
+                    " weightage=excluded.weightage, prerequisites=excluded.prerequisites, depth=excluded.depth,"
+                    " est_minutes=excluded.est_minutes",
+                    (
+                        *_key(ref),
+                        c.concept_id,
+                        c.unit,
+                        c.topic,
+                        c.subtopic,
+                        c.origin.value,
+                        c.weightage,
+                        json.dumps(list(c.prerequisites)),
+                        c.depth,
+                        c.est_minutes,
+                        start + offset,
+                    ),
+                )
+
+    def list(self, ref: SubjectRef) -> list[Concept]:
+        """All concepts of one subject, in insertion order."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT {self._COLUMNS} FROM concepts WHERE {SCOPED} ORDER BY position",
+                _key(ref),
+            ).fetchall()
+        return [_concept(row) for row in rows]
+
+    def get(self, ref: SubjectRef, concept_id: str) -> Concept | None:
+        """One concept, only if it belongs to this subject."""
+        with self._db.connect() as conn:
+            row = conn.execute(
+                f"SELECT {self._COLUMNS} FROM concepts WHERE {SCOPED} AND concept_id = ?",
+                (*_key(ref), concept_id),
+            ).fetchone()
+        return _concept(row) if row else None
+
+
+def _concept(row: tuple) -> Concept:
+    cid, unit, topic, subtopic, origin, weightage, prereq, depth, minutes = row
+    return Concept(
+        cid, unit, topic, subtopic, ConceptOrigin(origin), weightage, tuple(json.loads(prereq)), depth, minutes
+    )
+
+
+class SQLiteMasteryRepository(_Scoped, MasteryRepository):
+    """Per-concept mastery rows."""
+
+    _COLUMNS = "concept_id, score, attempts, progress, layer, layer_reason, updated_at"
+
+    def upsert(self, record: MasteryRecord) -> None:
+        """Insert or update a mastery record (the concept must exist in the same subject)."""
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO mastery (user_id, subject_code, scope, concept_id, score, attempts, progress,"
+                " layer, layer_reason, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    *_key(record.subject),
+                    record.concept_id,
+                    record.score,
+                    record.attempts,
+                    record.progress.value,
+                    record.layer.value,
+                    record.layer_reason,
+                    record.updated_at.isoformat(),
+                ),
+            )
+
+    def get(self, ref: SubjectRef, concept_id: str) -> MasteryRecord | None:
+        """Mastery of one concept."""
+        with self._db.connect() as conn:
+            row = conn.execute(
+                f"SELECT {self._COLUMNS} FROM mastery WHERE {SCOPED} AND concept_id = ?",
+                (*_key(ref), concept_id),
+            ).fetchone()
+        return _mastery(ref, row) if row else None
+
+    def for_subject(self, ref: SubjectRef) -> list[MasteryRecord]:
+        """All mastery records of one subject."""
+        with self._db.connect() as conn:
+            rows = conn.execute(f"SELECT {self._COLUMNS} FROM mastery WHERE {SCOPED}", _key(ref)).fetchall()
+        return [_mastery(ref, row) for row in rows]
+
+
+def _mastery(ref: SubjectRef, row: tuple) -> MasteryRecord:
+    cid, score, attempts, progress, layer, reason, updated = row
+    return MasteryRecord(
+        ref, cid, score, attempts, ProgressStatus(progress), MemoryLayer(layer), reason, datetime.fromisoformat(updated)
+    )
+
+
+class SQLiteAttemptRepository(_Scoped, AttemptRepository):
+    """Answer history per concept."""
+
+    def add(self, attempt: Attempt) -> None:
+        """Append an attempt."""
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT INTO attempts (user_id, subject_code, scope, concept_id, question, answer, verdict,"
+                " reasoning_ok, misconception, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    *_key(attempt.subject),
+                    attempt.concept_id,
+                    attempt.question,
+                    attempt.answer,
+                    attempt.verdict.value if attempt.verdict else None,
+                    None if attempt.reasoning_ok is None else int(attempt.reasoning_ok),
+                    attempt.misconception,
+                    attempt.created_at.isoformat(),
+                ),
+            )
+
+    def for_concept(self, ref: SubjectRef, concept_id: str) -> list[Attempt]:
+        """Attempts on one concept, oldest first."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT question, answer, verdict, reasoning_ok, misconception, created_at FROM attempts"
+                f" WHERE {SCOPED} AND concept_id = ? ORDER BY id",
+                (*_key(ref), concept_id),
+            ).fetchall()
+        return [
+            Attempt(
+                ref,
+                concept_id,
+                q,
+                a,
+                Verdict(v) if v else None,
+                None if ok is None else bool(ok),
+                m,
+                datetime.fromisoformat(created),
+            )
+            for q, a, v, ok, m, created in rows
+        ]
+
+
+class SQLiteMisconceptionRepository(_Scoped, MisconceptionRepository):
+    """P01 misconception records (append + resolve; never deleted)."""
+
+    def add(self, record: MisconceptionRecord) -> int:
+        """Store a record and return its id."""
+        with self._db.connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO misconceptions (user_id, subject_code, scope, concept_id, student_response, verdict,"
+                " misconception, correction, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    *_key(record.subject),
+                    record.concept_id,
+                    record.student_response,
+                    record.verdict.value,
+                    record.misconception,
+                    record.correction,
+                    record.created_at.isoformat(),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def for_subject(self, ref: SubjectRef, *, unresolved_only: bool = False) -> list[MisconceptionRecord]:
+        """Records of one subject, oldest first."""
+        extra = " AND resolved_at IS NULL" if unresolved_only else ""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, concept_id, student_response, verdict, misconception, correction, created_at, resolved_at,"
+                f" retention_check_due FROM misconceptions WHERE {SCOPED}{extra} ORDER BY id",
+                _key(ref),
+            ).fetchall()
+        return [
+            MisconceptionRecord(ref, cid, resp, Verdict(v), m, corr, _dt(c), rid, _dt(res), _dt(due))  # type: ignore[arg-type]
+            for rid, cid, resp, v, m, corr, c, res, due in rows
+        ]
+
+    def resolve(self, ref: SubjectRef, record_id: int, resolved_at: datetime, retention_check_due: datetime) -> None:
+        """Mark resolved and schedule a retention check (the record is kept)."""
+        with self._db.connect() as conn:
+            conn.execute(
+                f"UPDATE misconceptions SET resolved_at = ?, retention_check_due = ? WHERE {SCOPED} AND id = ?",
+                (resolved_at.isoformat(), retention_check_due.isoformat(), *_key(ref), record_id),
+            )
+
+
+class SQLiteReviewRepository(_Scoped, ReviewRepository):
+    """Spaced-revision items."""
+
+    def upsert(self, item: ReviewItem) -> None:
+        """Insert or update a review item."""
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO reviews (user_id, subject_code, scope, concept_id, due_at, state, deferrals)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (*_key(item.subject), item.concept_id, item.due_at.isoformat(), json.dumps(item.state), item.deferrals),
+            )
+
+    def due(self, ref: SubjectRef, now: datetime, limit: int) -> list[ReviewItem]:
+        """Due items of ONE subject only, earliest first."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT concept_id, due_at, state, deferrals FROM reviews WHERE {SCOPED} AND due_at <= ?"
+                " ORDER BY due_at LIMIT ?",
+                (*_key(ref), now.astimezone(UTC).isoformat(), limit),
+            ).fetchall()
+        return [ReviewItem(ref, cid, datetime.fromisoformat(d), json.loads(s), n) for cid, d, s, n in rows]
+
+
+class SQLiteSubjectStateRepository(_Scoped, SubjectStateRepository):
+    """Per-subject teaching state."""
+
+    def load(self, ref: SubjectRef) -> dict[str, Any]:
+        """Return saved state, or an empty dict."""
+        with self._db.connect() as conn:
+            row = conn.execute(f"SELECT data FROM subject_state WHERE {SCOPED}", _key(ref)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def store(self, ref: SubjectRef, state: dict[str, Any]) -> None:
+        """Persist state."""
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO subject_state (user_id, subject_code, scope, data) VALUES (?,?,?,?)",
+                (*_key(ref), json.dumps(state)),
+            )
+
+
+class SQLiteArtifactRepository(_Scoped, ArtifactRepository):
+    """Named JSON artifacts per subject."""
+
+    def save(self, ref: SubjectRef, kind: str, data: dict[str, Any]) -> None:
+        """Insert or replace the artifact of this kind."""
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO artifacts (user_id, subject_code, scope, kind, data, updated_at)"
+                " VALUES (?,?,?,?,?,?)",
+                (*_key(ref), kind, json.dumps(data, default=str), datetime.now(UTC).isoformat()),
+            )
+
+    def get(self, ref: SubjectRef, kind: str) -> dict[str, Any] | None:
+        """Return the artifact or None."""
+        with self._db.connect() as conn:
+            row = conn.execute(
+                f"SELECT data FROM artifacts WHERE {SCOPED} AND kind = ?",
+                (*_key(ref), kind),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+
+class SQLiteDocumentRepository(_Scoped, DocumentRepository):
+    """Upload metadata."""
+
+    def add(self, ref: SubjectRef, kind: str, filename: str, path: str, sha256: str) -> int:
+        """Record an upload and return its id."""
+        with self._db.connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO documents (user_id, subject_code, scope, kind, filename, path, sha256, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (*_key(ref), kind, filename, path, sha256, datetime.now(UTC).isoformat()),
+            )
+            return int(cursor.lastrowid)
+
+    def list(self, ref: SubjectRef) -> list[dict[str, Any]]:
+        """Uploads of one subject."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT id, kind, filename, path, sha256, created_at FROM documents WHERE {SCOPED} ORDER BY id",
+                _key(ref),
+            ).fetchall()
+        keys = ("id", "kind", "filename", "path", "sha256", "created_at")
+        return [dict(zip(keys, row, strict=True)) for row in rows]
