@@ -12,13 +12,161 @@ A study tutor for college students (18+) and exam aspirants (GATE, SSC CGL, CAT)
 
 You can use it through a web chat or a Telegram bot. Built for AWS Winter Hacks.
 
-**AWS component:** [Strands Agents](https://strandsagents.com), the AWS open-source agent SDK, runs
-teaching, grading and PYQ solutions as agents. The deployment target is **Amazon EC2**.
+**Bedrock access pending on my account; Strands Agents is the AWS component.**
 
-**Bedrock:** access is pending on my account. The app therefore runs open models through Ollama.
-Bedrock is wired behind the same model router and mock-tested only.
+- [Strands Agents](https://strandsagents.com), the AWS open-source agent SDK, runs teaching, grading
+  and PYQ solutions as agents. Locally it uses Strands' `OllamaModel`.
+- Bedrock is one setting away: `MODEL_PROVIDER=bedrock` runs every job as a Strands Agent on Strands'
+  `BedrockModel`. That path is mock-tested only, and no AWS call has been made.
+- The deployment target is one **Amazon EC2** instance (see [Deployed on AWS EC2](#deployed-on-aws-ec2)).
 
-> Setup, architecture details and the honest limits list are completed in Stage 12.
+## Quick start (Windows)
+
+You need **Python 3.11+** and **[Ollama](https://ollama.com/download)**.
+
+```powershell
+.\run.bat --tier small --pull
+```
+
+- **First run:** creates `.venv` inside the project and installs the requirements there. It also
+  creates `.env` from `.env.example`.
+- **Ollama:** started if it is installed but not running.
+- **Models:** pulls the tier's models (several GB, only with `--pull`). Without `--pull`, a missing
+  model is reported with the exact `ollama pull` command.
+- **Then:** opens the web chat at <http://127.0.0.1:8000/>.
+
+Other runs:
+
+```powershell
+.\run.bat --demo --tier small
+```
+
+The command above starts on a fresh, empty demo database (`data\demo\<time>\`). Old history never
+appears on screen. [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) is the 3-minute demo using it.
+
+```powershell
+.\stop.bat
+```
+
+`stop.bat` stops only the processes `run.bat` started; Ollama keeps running.
+
+```powershell
+.\run_tests.bat
+```
+
+`run_tests.bat` runs lint and the full test suite. All model and network calls are mocked, so it
+needs no Ollama, AWS or Telegram.
+
+**Telegram:** put a token from @BotFather in `.env` as `TELEGRAM_BOT_TOKEN`. Optionally restrict it
+with `TELEGRAM_ALLOWED_USER_IDS`; send the bot `/whoami` to see your id. `run.bat` then also starts the
+bot in its own window. Telegram messages pass through Telegram's servers (see
+[docs/PRIVACY.md](docs/PRIVACY.md)).
+
+## Model tiers (`MODEL_TIER` in `.env`)
+
+| Tier | Writer / teaching | Assessor (grading) | PYQ mapping | Fits |
+|---|---|---|---|---|
+| `small` | qwen2.5:3b | llama3.2:3b | llama3.2:3b | 4 GB GPU, fastest; what the demo uses |
+| `default` | qwen2.5:7b | llama3.2:3b | qwen2.5:7b | 4 GB GPU + RAM, slower and better text |
+| `quality` | qwen2.5:7b | llama3.1:8b | qwen3:8b | needs more memory; `run.bat --tier quality --pull` fetches qwen3:8b |
+
+- **Embeddings:** `nomic-embed-text` on every tier.
+- **Two model families:** writer and assessor come from different families, so the grader does not
+  share the writer's blind spots.
+- **Where it's configured:** the router in `config/model_router.yaml` maps each job to a role and each
+  role to a model.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph channels["Channels (adapters)"]
+        WEB["Web chat<br/>FastAPI + HTML/JS<br/>streaming"]
+        TGB["Telegram bot<br/>own process"]
+    end
+    subgraph core["Tutor core (channel-agnostic)"]
+        SVC["TutorService<br/>profile · syllabus · plan · PDFs"]
+        TEACH["TeachingHandler<br/>chunks · checks · gap re-teach<br/>memory layers · reply intent"]
+        PYQ["PYQ service<br/>OCR · split · map · solutions"]
+    end
+    subgraph llm["Model layer"]
+        ROUTER["ModelRouter<br/>job → role → model"]
+        RP["RoutingProvider"]
+        STR["Strands Agents<br/>OllamaModel / BedrockModel"]
+        DIR["Direct Ollama<br/>(JSON jobs, embeddings)"]
+        GATE["ModelSwapGate<br/>one model in a 4 GB GPU"]
+    end
+    OLL["Ollama<br/>local models"]
+    BED["Amazon Bedrock<br/>(MODEL_PROVIDER=bedrock)"]
+    DB[("SQLite (WAL)<br/>+ per-user uploads<br/>+ PDFs")]
+    WEB --> SVC
+    TGB --> SVC
+    SVC --> TEACH
+    SVC --> PYQ
+    TEACH --> ROUTER
+    PYQ --> ROUTER
+    ROUTER --> RP
+    RP --> STR
+    RP --> DIR
+    STR --> GATE
+    DIR --> GATE
+    GATE --> OLL
+    STR -.-> BED
+    SVC --> DB
+```
+
+- **Channels** only translate messages. Both call the same `TutorService` and share one database.
+- **The router** decides which model runs each job (teaching, assessment, PYQ mapping and so on).
+  `RoutingProvider` sends each call to its backend by a model-id prefix. Teaching, assessment and
+  solutions go through **Strands Agents**; JSON extraction and embeddings call Ollama directly.
+- **Grading is checked in code:** the model judges each required idea and must quote the student's
+  words as evidence. Code verifies the quote is really in the answer and applies the verdict rules.
+  A misconception is recorded only if the student's own words state it.
+- **Non-answers are not graded.** While a check is pending, "next", "teach me paging", "what is a
+  TLB?", "ok" or unrelated chat are recognised and handled. Nothing is recorded for them.
+- **Memory layers** (A–D) change only on independent evidence: two answers to different questions,
+  at least an hour apart. Each change is logged with its reason.
+- **Privacy:** uploads are stored per user and deletable, and are never used for training.
+  Uploaded and fetched text is treated as data, never as instructions (see `docs/PRIVACY.md`).
+
+## What runs where (local)
+
+| Where | What |
+|---|---|
+| Your machine | web app, Telegram bot process, Ollama and its models, SQLite database, uploads, PDFs |
+| Telegram's servers | only if you enable the bot: messages and files sent to it |
+| AWS | nothing by default. With `MODEL_PROVIDER=bedrock`, prompts and answers go to Bedrock in `BEDROCK_REGION` |
+| Hosted OpenAI-compatible API | only if you set `OPENAI_API_KEY` and route jobs to it |
+
+## Switching providers (one setting)
+
+| `.env` | Effect |
+|---|---|
+| `MODEL_PROVIDER=ollama` (default) | local models, Strands on `OllamaModel` for teaching, grading and solutions |
+| `MODEL_PROVIDER=bedrock` | every job as a Strands Agent on `BedrockModel`. Set `BEDROCK_REGION` and `BEDROCK_*_MODEL_ID` (inference-profile ids work). Credentials come only from the standard boto3 chain; the app never stores keys. |
+| `MODEL_PROVIDER=openai_compatible` | any OpenAI-compatible API (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_*_MODEL_ID`) |
+
+## Honest limits
+
+- **Speed:** a teaching or grading turn takes about 20–25 s on the small tier on an RTX 3050 (4 GB).
+  The first lesson after loading a syllabus can take longer, because deep analysis runs in the
+  background.
+- **Grading accuracy is modest.** On the 25-answer eval set, llama3.2:3b scores 15–16/25 (60–64%).
+  Most misses are one level off ("partly" vs "understood"). See
+  [docs/GRADER_COMPARISON.md](docs/GRADER_COMPARISON.md).
+- **3B models make content mistakes.** Lessons can contain errors; extracted claims are queued as
+  unverified. The Verifier that checks them is not built yet.
+- **Not tested against the real services:**
+  - Bedrock: mock-tested only (access pending).
+  - Telegram: mock-tested only (no real bot token used yet).
+  - The EC2 deploy kit: written and syntax-checked, not yet run on a real instance.
+- **Not built:**
+  - the MCP server (FastMCP);
+  - DynamoDB and S3 storage (settings and interfaces exist; SQLite and local files are used);
+  - guardrails beyond untrusted-input handling;
+  - login (the web app uses an anonymous per-browser id, which is not authentication; the sign-in
+    design is in [docs/ROADMAP.md](docs/ROADMAP.md)).
+- **No HTTPS.** Keep the web app on 127.0.0.1, or reach it through an SSH tunnel.
 
 ## Deployed on AWS EC2
 
