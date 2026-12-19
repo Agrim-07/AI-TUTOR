@@ -54,6 +54,6 @@ async def test_assessor_retries_then_accepts_grounded_question(settings):
 
 async def test_assessor_falls_back_to_explain_it_back(settings):
     router = ModelRouter.from_yaml(settings.model_router_file, "ollama", "default")
-    question = await Assessor(ScriptedLLM([json.dumps(LIVE_BAD)] * 2), router).make_question(CHUNK)
+    question = await Assessor(ScriptedLLM([json.dumps(LIVE_BAD)] * 3), router).make_question(CHUNK)
     assert question.prompt.startswith("In your own words")
     assert all(idea in CHUNK for idea in question.rubric.required_ideas)
