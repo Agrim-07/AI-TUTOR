@@ -60,6 +60,30 @@ Uploads and answers are still **never used by this app** for training. Whether a
 trains on API traffic is set by your account with that provider: check its data-usage settings before
 you enable it.
 
+## ⚠ Telegram: messages pass through Telegram's servers
+
+The Telegram bot is optional (it runs only when `TELEGRAM_BOT_TOKEN` is set). When you chat with it:
+
+- your messages, uploaded files and the tutor's replies and PDFs travel through Telegram's servers,
+  under Telegram's own privacy policy;
+- the tutor still stores everything per user on the machine that runs it, and models still run there;
+- set `TELEGRAM_ALLOWED_USER_IDS`: a bot is public by default, and anyone who finds it would use this
+  machine's models;
+- the bot token is a secret: it lives only in `.env`, and the log formatter redacts it from every log
+  line (Bot API URLs contain it).
+
+Use the web app instead if you do not want study material to pass through Telegram.
+
+## Deployed on AWS EC2
+
+When the app runs on an EC2 instance (see `deploy/README.md`):
+
+- the database, uploads and PDFs live on that instance's disk, inside the AWS account that owns it;
+- the models run on the instance through Ollama: no study data goes to Bedrock or any hosted model API;
+- the web app listens on 127.0.0.1 only; you reach it through an SSH tunnel (or a security group that
+  admits only listed IP addresses), so it is not open to the internet;
+- the same per-user, never-for-training and deletion rules apply.
+
 ## AWS (Bedrock, DynamoDB, S3)
 
 - These are used only when explicitly configured.

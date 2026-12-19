@@ -1,4 +1,4 @@
-# Runtime. Later stages append: mcp, python-telegram-bot.
+# Runtime. Later stages append: mcp.
 pydantic>=2.7
 pydantic-settings>=2.3
 PyYAML>=6.0
@@ -16,3 +16,5 @@ rapidocr-onnxruntime>=1.2
 # OllamaModel. Tested with 1.70.0 (pulls in boto3, which the Ollama path never uses: no AWS session is
 # created). USE_STRANDS=false in .env falls back to direct Ollama calls.
 strands-agents[ollama]>=1.70,<2
+# Telegram bot (optional channel; runs as its own process). 22.x pins httpx<0.29; our code works on 0.28.
+python-telegram-bot>=22,<23

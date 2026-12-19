@@ -1,0 +1,124 @@
+"""TelegramAdapter: the Telegram transport (python-telegram-bot 22, long polling).
+
+Long polling needs no public URL, so the bot works from this laptop. It runs inside the web app's
+process (started and stopped by its lifespan) and shares the same tutor core and database.
+
+Security and privacy:
+- The token comes only from TELEGRAM_BOT_TOKEN in .env (SecretStr); it is never logged, and the log
+  formatter redacts it from library log lines (Bot API URLs contain it).
+- Optional allowlist (TELEGRAM_ALLOWED_USER_IDS): a bot is public and runs on this machine's models.
+- Messages and files pass through Telegram's servers (stated in docs/PRIVACY.md); they are stored
+  locally per user like web uploads, and never used for training.
+- Uploaded content is untrusted data: it takes the same ingest path as web uploads.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from telegram import InputFile, KeyboardButton, ReplyKeyboardMarkup, Update
+from telegram.constants import ChatAction
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+
+from tutor.channels.base import ChannelAdapter, TutorPort
+from tutor.channels.telegram.bridge import EXPORT_COMMANDS, HELP_TEXT, ChatMessage, TelegramBridge
+
+logger = logging.getLogger(__name__)
+NOT_ALLOWED = "Sorry, this tutor bot is private. Ask its owner to add your Telegram user id."
+
+
+class TelegramAdapter(ChannelAdapter):
+    """Receives Telegram updates by long polling and answers through the TelegramBridge."""
+
+    def __init__(self, tutor: TutorPort, token: str, bridge: TelegramBridge) -> None:
+        super().__init__(tutor)
+        self._bridge = bridge
+        self._app = Application.builder().token(token).build()
+        self._app.add_handler(CommandHandler("start", self._on_start))
+        self._app.add_handler(CommandHandler("help", self._on_help))
+        self._app.add_handler(CommandHandler(list(EXPORT_COMMANDS), self._on_export))
+        self._app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO, self._on_file))
+        self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_text))
+        self._app.add_error_handler(self._on_error)
+
+    async def start(self) -> None:
+        """Connect and start long polling (returns once polling runs in the background)."""
+        await self._app.initialize()
+        await self._app.start()
+        await self._app.updater.start_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+        logger.info("telegram bot polling as @%s", self._app.bot.username)
+
+    async def stop(self) -> None:
+        """Stop polling and release the HTTP client."""
+        if self._app.updater and self._app.updater.running:
+            await self._app.updater.stop()
+        if self._app.running:
+            await self._app.stop()
+        await self._app.shutdown()
+
+    # ------------------------------------------------------------------ handlers
+
+    async def _on_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if await self._guard(update, context):
+            await self._send(update, await self._bridge.on_text(update.effective_user.id, ""))
+
+    async def _on_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if await self._guard(update, context):
+            await update.effective_message.reply_text(HELP_TEXT)
+
+    async def _on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if await self._guard(update, context):
+            text = update.effective_message.text or ""
+            await self._send(update, await self._bridge.on_text(update.effective_user.id, text))
+
+    async def _on_file(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not await self._guard(update, context):
+            return
+        message = update.effective_message
+        if message.document:
+            source, filename = message.document, message.document.file_name or "upload"
+        else:
+            source, filename = message.photo[-1], "photo.jpg"  # largest size Telegram offers
+        if self._bridge.upload_too_large(source.file_size):
+            await message.reply_text(f"That file is too large (max {self._bridge.max_upload_mb} MB).")
+            return
+        data = bytes(await (await source.get_file()).download_as_bytearray())
+        await self._send(update, await self._bridge.on_file(update.effective_user.id, filename, data))
+
+    async def _on_export(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not await self._guard(update, context):
+            return
+        command = (update.effective_message.text or "").split()[0].lstrip("/").split("@")[0].lower()
+        exported = self._bridge.export(update.effective_user.id, command)
+        if exported is None:
+            await update.effective_message.reply_text("Nothing to export yet for this subject.")
+            return
+        await update.effective_message.reply_document(InputFile(exported.data, filename=exported.filename))
+
+    async def _on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        # Log the type only: error text may echo user content.
+        logger.error("telegram handler failed: %s", type(context.error).__name__)
+        if isinstance(update, Update) and update.effective_message:
+            await update.effective_message.reply_text("Something went wrong on my side. Please try again.")
+
+    # ------------------------------------------------------------------ helpers
+
+    async def _guard(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+        user = update.effective_user
+        if user is None or update.effective_message is None:
+            return False
+        if not self._bridge.is_allowed(user.id):
+            await update.effective_message.reply_text(NOT_ALLOWED)
+            return False
+        await context.bot.send_chat_action(update.effective_chat.id, ChatAction.TYPING)
+        return True
+
+    @staticmethod
+    async def _send(update: Update, messages: list[ChatMessage]) -> None:
+        for message in messages:
+            markup: Any = None
+            if message.buttons:
+                rows = [[KeyboardButton(label)] for label in message.buttons]
+                markup = ReplyKeyboardMarkup(rows, resize_keyboard=True, one_time_keyboard=True)
+            await update.effective_message.reply_text(message.text or "…", reply_markup=markup)

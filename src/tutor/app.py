@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+import signal
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 
 import httpx
@@ -221,23 +225,44 @@ def _wire(
     )
 
 
-def create_app() -> FastAPI:
-    """ASGI factory used by uvicorn; warms up the chat models in the background at startup."""
-    settings = get_settings()
-    configure_logging(settings.log_level)
+@dataclass(frozen=True)
+class Runtime:
+    """Everything a channel process needs: the wired tutor and the models to warm up."""
+
+    settings: Settings
+    tutor: TutorService
+    llm: LLMProvider
+    warm_models: list[str]
+    hosted_jobs: dict[str, str]
+
+    async def warm_up(self) -> None:
+        """Preload the teaching and assessment models (never blocks startup)."""
+        await self.llm.warm_up(self.warm_models)
+
+
+def build_runtime(settings: Settings) -> Runtime:
+    """The composition root shared by the web app and the Telegram bot (separate processes)."""
     llm, router = build_llm(settings), build_router(settings)
-    warm = [router.model_for(Job.TEACHING), router.model_for(Job.ASSESSMENT)]
     hosted = hosted_job_report(settings, router)
     if hosted:
         logger.warning("DATA LEAVES THIS MACHINE: these jobs use hosted models: %s", hosted)
     ocr = RapidOcrEngine() if settings.ocr_enabled else None  # models load on the first scan
     tutor = _wire(settings, llm, router, AsyncioJobRunner(), utc_now, ocr)
+    warm = [router.model_for(Job.TEACHING), router.model_for(Job.ASSESSMENT)]
+    return Runtime(settings, tutor, llm, warm, hosted)
+
+
+def create_app() -> FastAPI:
+    """ASGI factory used by uvicorn; warms up the chat models in the background at startup."""
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    runtime = build_runtime(settings)
     return create_web_app(
-        tutor,
+        runtime.tutor,
         settings.max_message_chars,
         settings.max_upload_mb * MB,
-        on_startup=lambda: llm.warm_up(warm),
-        hosted_jobs=hosted,
+        on_startup=runtime.warm_up,
+        hosted_jobs=runtime.hosted_jobs,
     )
 
 
@@ -245,6 +270,35 @@ def main() -> None:
     """Run the web app."""
     settings = get_settings()
     uvicorn.run("tutor.app:create_app", factory=True, host=settings.web_host, port=settings.web_port)
+
+
+async def run_telegram(stop: asyncio.Event | None = None) -> None:
+    """Run the Telegram bot until ``stop`` is set (or the process is interrupted)."""
+    from tutor.channels.telegram.bot import TelegramAdapter
+    from tutor.channels.telegram.bridge import TelegramBridge, parse_allowlist
+
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    if settings.telegram_bot_token is None:
+        raise SystemExit("TELEGRAM_BOT_TOKEN is not set in .env; the Telegram bot is optional.")
+    allowed = parse_allowlist(settings.telegram_allowed_user_ids)
+    if not allowed:
+        logger.warning("TELEGRAM_ALLOWED_USER_IDS is empty: anyone who finds the bot can use this machine's models")
+    runtime = build_runtime(settings)
+    bridge = TelegramBridge(runtime.tutor, settings.max_upload_mb * MB, allowed)
+    adapter = TelegramAdapter(runtime.tutor, settings.telegram_bot_token.get_secret_value(), bridge)
+    stop = stop or asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):  # systemd stops services with SIGTERM
+        with contextlib.suppress(NotImplementedError, AttributeError):  # Windows: Ctrl+C still works
+            loop.add_signal_handler(sig, stop.set)
+    await adapter.start()
+    warm = asyncio.create_task(runtime.warm_up())
+    try:
+        await stop.wait()
+    finally:
+        warm.cancel()
+        await adapter.stop()
 
 
 if __name__ == "__main__":

@@ -86,7 +86,10 @@ class Settings(BaseSettings):
     samples_dir: Path = PROJECT_ROOT / "samples" / "syllabus"
     web_host: str = "127.0.0.1"
     web_port: int = Field(default=8000, ge=1, le=65535)
-    telegram_bot_token: SecretStr | None = None
+    telegram_bot_token: SecretStr | None = None  # set it to run the Telegram bot inside the web process
+    # Comma-separated Telegram user ids allowed to use the bot (empty = anyone who finds it). A bot is
+    # public by default and runs on THIS machine's models, so set this for a demo.
+    telegram_allowed_user_ids: str = ""
 
     max_message_chars: int = Field(default=4000, ge=100)
     max_upload_mb: int = Field(default=25, ge=1)
