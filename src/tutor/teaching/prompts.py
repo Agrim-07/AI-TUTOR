@@ -62,3 +62,31 @@ def grader_prompt(question: str, required_ideas: list[str], misconceptions: list
         f"Question: {question}\nRequired ideas:\n{ideas}\nKnown misconceptions:\n{wrong}\n"
         f"Student answer: <student>{answer}</student>"
     )
+
+
+def gap_prompt(topic: str, profile_summary: str, chunk_text: str, missing_ideas: list[str]) -> str:
+    """Ask the Writer to re-teach ONLY what the learner missed (P03), in a fresh way."""
+    gaps = "\n".join(f"- {idea}" for idea in missing_ideas)
+    return (
+        f"Learner profile: {profile_summary}\n"
+        f"Topic: <student>{topic}</student>\n"
+        f"Earlier explanation (do not repeat it word for word):\n<source>{chunk_text}</source>\n"
+        f"The learner has not yet shown these ideas:\n{gaps}\n"
+        "Re-teach ONLY these ideas, briefly (under 150 words), from a different angle with a fresh example. "
+        "Do not re-explain what the learner already showed."
+    )
+
+
+def avoid_feedback(asked: list[str]) -> str:
+    """Tell the question writer which questions were already asked (P03: never repeat a question)."""
+    if not asked:
+        return ""
+    return "Ask something DIFFERENT from these earlier questions:\n" + "\n".join(f"- {q}" for q in asked)
+
+
+CLAIMS_SYSTEM = (
+    "List the factual claims in the teaching text: statements that could be true or false about the subject "
+    "(definitions, properties, cause and effect, named algorithms or facts). Skip analogies, opinions, advice "
+    "and examples that are only illustrations. Copy each claim as one short self-contained sentence. "
+    'At most 8 claims. Reply with JSON only: {"claims": ["..."]}. ' + UNTRUSTED_NOTE
+)

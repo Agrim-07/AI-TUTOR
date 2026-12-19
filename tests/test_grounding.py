@@ -57,3 +57,19 @@ async def test_assessor_falls_back_to_explain_it_back(settings):
     question = await Assessor(ScriptedLLM([json.dumps(LIVE_BAD)] * 3), router).make_question(CHUNK)
     assert question.prompt.startswith("In your own words")
     assert all(idea in CHUNK for idea in question.rubric.required_ideas)
+
+
+def test_fallback_skips_label_sentences_and_headings():
+    from tutor.assessment.grounding import fallback_question
+
+    chunk = (
+        "The core idea is Deadlocks in Operating Systems. A deadlock happens when two or more processes are "
+        "waiting for each other to release resources, creating a loop where no process can continue.\n\n"
+        "Why it matters: Deadlocks can freeze systems."
+    )
+    [idea] = fallback_question("q", chunk).rubric.required_ideas
+    assert idea.startswith("A deadlock happens when two or more processes")
+
+    headed = "Core idea: A stack stores items so that the last item added is the first one removed."
+    [idea] = fallback_question("q", headed).rubric.required_ideas
+    assert idea.startswith("A stack stores items")

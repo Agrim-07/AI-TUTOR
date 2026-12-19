@@ -56,8 +56,9 @@ class Verdict(StrEnum):
 
 
 class ClaimStatus(StrEnum):
-    """Verifier outcome for one factual claim."""
+    """Verifier outcome for one factual claim (UNVERIFIED until the Stage 8 Verifier runs)."""
 
+    UNVERIFIED = "unverified"
     VERIFIED = "verified"
     UNSUPPORTED = "unsupported"
     CONFLICTING = "conflicting"
@@ -275,6 +276,7 @@ class MasteryRecord:
     layer: MemoryLayer = MemoryLayer.UNKNOWN
     layer_reason: str = ""
     updated_at: datetime = field(default_factory=utc_now)
+    layer_since: int = 0  # independent answers counted when the layer last changed (P05 hysteresis)
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,7 @@ class Attempt:
     reasoning_ok: bool | None = None
     misconception: str | None = None
     created_at: datetime = field(default_factory=utc_now)
+    ideas: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -339,3 +342,37 @@ class UserSettings:
         if not self.active_subject_code:
             return None
         return SubjectRef(self.user_id, self.active_subject_code, self.active_scope)
+
+
+class LessonKind(StrEnum):
+    """Why a chunk was written."""
+
+    TEACH = "teach"
+    GAP = "gap re-teach"
+
+
+@dataclass(frozen=True)
+class Lesson:
+    """A taught chunk, kept for notes PDFs and claim verification."""
+
+    subject: SubjectRef
+    concept_id: str
+    kind: LessonKind
+    content: str
+    model_id: str
+    created_at: datetime = field(default_factory=utc_now)
+    lesson_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Claim:
+    """A factual claim from a Writer chunk, queued for the Stage 8 Verifier."""
+
+    subject: SubjectRef
+    concept_id: str
+    lesson_id: int
+    text: str
+    source_model: str
+    status: ClaimStatus = ClaimStatus.UNVERIFIED
+    created_at: datetime = field(default_factory=utc_now)
+    claim_id: int | None = None

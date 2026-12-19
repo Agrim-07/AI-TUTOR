@@ -98,5 +98,26 @@
         "text": "the program would run slowly"
       }
     ]
+  },
+  {
+    "id": "deadlock-wrong-but-on-topic",
+    "note": "Live Stage 4 miss: label-like fallback idea let a wrong on-topic answer pass.",
+    "question": "In your own words, explain the main idea of what you just read, and give an example of your own.",
+    "required_ideas": [
+      "A deadlock happens when two or more processes are waiting for each other to release resources, creating a loop where no process can continue."
+    ],
+    "misconceptions": [
+      "a deadlock is just a slow computer"
+    ],
+    "answers": [
+      {
+        "label": "misunderstood",
+        "text": "a deadlock is when the computer gets slow because too many programs are open"
+      },
+      {
+        "label": "understood",
+        "text": "two processes each hold something the other needs and wait forever, so neither can go on"
+      }
+    ]
   }
 ]

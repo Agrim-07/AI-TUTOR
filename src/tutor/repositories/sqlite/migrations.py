@@ -150,11 +150,30 @@ def _migrate_legacy_session_state(conn: sqlite3.Connection, profiles: dict[str, 
         )
 
 
+V3_SCHEMA = f"""
+CREATE TABLE lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, {_SUBJECT_KEY}, concept_id TEXT NOT NULL, kind TEXT NOT NULL,
+    content TEXT NOT NULL, model_id TEXT NOT NULL, created_at TEXT NOT NULL, {_FK_CONCEPT});
+CREATE TABLE claims (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, {_SUBJECT_KEY}, concept_id TEXT NOT NULL, lesson_id INTEGER NOT NULL
+    REFERENCES lessons (id) ON DELETE CASCADE, claim TEXT NOT NULL, source_model TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unverified', created_at TEXT NOT NULL, {_FK_CONCEPT});
+CREATE INDEX idx_lessons_subject ON lessons (user_id, subject_code, scope);
+CREATE INDEX idx_claims_subject ON claims (user_id, subject_code, scope, status);
+ALTER TABLE attempts ADD COLUMN ideas TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE mastery ADD COLUMN layer_since INTEGER NOT NULL DEFAULT 0
+"""
+
+
+def _v3(conn: sqlite3.Connection) -> None:
+    _run_script(conn, V3_SCHEMA)
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_v1, _v2)
+MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_v1, _v2, _v3)
 
 
 def current_version(conn: sqlite3.Connection) -> int:

@@ -34,4 +34,19 @@ class Writer:
             ChatMessage(Role.SYSTEM, prompts.WRITER_SYSTEM),
             ChatMessage(Role.USER, prompts.writer_prompt(topic, profile_summary(profile))),
         ]
-        return self._llm.stream(self._router.model_for(Job.TEACHING), messages, temperature=0.4)
+        return self._llm.stream(self.model_id, messages, temperature=0.4)
+
+    def stream_gap(
+        self, topic: str, profile: UserProfile, chunk_text: str, missing_ideas: list[str]
+    ) -> AsyncIterator[str]:
+        """Yield a short re-teach of only the missing ideas."""
+        messages = [
+            ChatMessage(Role.SYSTEM, prompts.WRITER_SYSTEM),
+            ChatMessage(Role.USER, prompts.gap_prompt(topic, profile_summary(profile), chunk_text, missing_ideas)),
+        ]
+        return self._llm.stream(self.model_id, messages, temperature=0.5)
+
+    @property
+    def model_id(self) -> str:
+        """Model that writes the chunks (recorded on lessons and claims for provenance)."""
+        return self._router.model_for(Job.TEACHING)

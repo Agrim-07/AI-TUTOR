@@ -31,7 +31,7 @@ from tutor.repositories.sqlite import (
     SQLiteSubjectRepository,
     SQLiteSubjectStateRepository,
 )
-from tutor.repositories.sqlite.migrations import V1_SCHEMA, current_version
+from tutor.repositories.sqlite.migrations import MIGRATIONS, V1_SCHEMA, current_version
 
 NOW = datetime(2026, 12, 19, 10, 0, tzinfo=UTC)
 
@@ -153,5 +153,5 @@ def test_stage2_database_migrates_without_losing_history(tmp_path):
     assert (record.score, record.attempts, record.concept_id) == (0.5, 2, "adhoc/stack-data-structure")
     assert SQLiteSubjectStateRepository(db).load(ref) == {"phase": "choose_topic"}
     with sqlite3.connect(path) as check:
-        assert current_version(check) == 2
+        assert current_version(check) == len(MIGRATIONS)
     SQLiteDatabase(path)  # re-opening is a no-op

@@ -22,6 +22,8 @@ from tutor.repositories.sqlite.database import SQLiteDatabase
 
 # Every table holding user data; delete_user clears all of them (subject tables also cascade).
 USER_TABLES = (
+    "claims",
+    "lessons",
     "attempts",
     "misconceptions",
     "reviews",

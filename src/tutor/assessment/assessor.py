@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import replace
 
 from tutor.assessment.grounding import fallback_question, grounding_problems
 from tutor.assessment.rubric import decide_verdict, verify_judgements
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 2
 QUESTION_ATTEMPTS = 3
+NEAR_DUPLICATE = 0.6  # word-set overlap (Jaccard) above which a question counts as repeated
+REPHRASED_FALLBACK = "Without looking back, and using a new example of your own: "
 
 
 class Assessor:
@@ -26,9 +29,13 @@ class Assessor:
         self._llm = llm
         self._router = router
 
-    async def make_question(self, chunk_text: str) -> CheckQuestion:
-        """Generate one check question grounded in the chunk; fall back to an explain-it-back question."""
-        feedback = ""
+    async def make_question(self, chunk_text: str, avoid: tuple[str, ...] = ()) -> CheckQuestion:
+        """Generate one check question grounded in the chunk and different from `avoid` (P03).
+
+        Falls back to an explain-it-back question; if even that was asked, rephrases it.
+        """
+        base = prompts.avoid_feedback(list(avoid))
+        feedback = base
         for _ in range(QUESTION_ATTEMPTS):
             try:
                 data = await self._ask_json(prompts.QUESTION_SYSTEM, prompts.question_prompt(chunk_text, feedback))
@@ -36,11 +43,16 @@ class Assessor:
             except ModelOutputError:
                 continue
             problems = grounding_problems(question, chunk_text)
+            if any(_too_similar(question.prompt, earlier) for earlier in avoid):
+                problems.append("this question is the same as or a near-copy of one already asked")
             if not problems:
                 return question
-            logger.info("rejected ungrounded check question: %s", "; ".join(problems))
-            feedback = "Your previous attempt was rejected: " + "; ".join(problems)
-        return fallback_question(uuid.uuid4().hex[:12], chunk_text)
+            logger.info("rejected check question: %s", "; ".join(problems))
+            feedback = (base + "\n" if base else "") + "Your previous attempt was rejected: " + "; ".join(problems)
+        question = fallback_question(uuid.uuid4().hex[:12], chunk_text)
+        if any(_too_similar(question.prompt, earlier) for earlier in avoid):
+            question = replace(question, prompt=REPHRASED_FALLBACK + question.prompt[0].lower() + question.prompt[1:])
+        return question
 
     async def grade(self, question: CheckQuestion, answer: str) -> GradeResult:
         """Grade one answer: model judges ideas, code verifies evidence and decides the verdict."""
@@ -100,3 +112,13 @@ def _align_judgements(required: tuple[str, ...], raw_ideas: list) -> list[IdeaJu
         item = by_text.get(idea.lower()) or (items[position] if position < len(items) else {})
         results.append(IdeaJudgement(idea, bool(item.get("present")), item.get("evidence")))
     return results
+
+
+def _words(text: str) -> set[str]:
+    return {w.strip(".,;:?!()'\"").lower() for w in text.split()} - {""}
+
+
+def _too_similar(question: str, earlier: str) -> bool:
+    """True for an identical question or a near-copy (P03: never repeat a question)."""
+    a, b = _words(question), _words(earlier)
+    return bool(a and b) and len(a & b) / len(a | b) >= NEAR_DUPLICATE

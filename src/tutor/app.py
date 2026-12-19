@@ -30,6 +30,7 @@ from tutor.logging_setup import configure_logging
 from tutor.profile.flow import ProfileFlow
 from tutor.repositories import sqlite as repo
 from tutor.storage.base import LocalBlobStorage
+from tutor.teaching.claims import ClaimExtractor
 from tutor.teaching.writer import Writer
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,10 @@ def _wire(
         plans=plans,
         writer=Writer(llm, router),
         assessor=Assessor(llm, router),
+        lessons=repo.SQLiteLessonRepository(db),
+        claims=ClaimExtractor(llm, router, repo.SQLiteClaimRepository(db)),
+        jobs=jobs,
+        clock=clock,
     )
     subjects = SubjectSetup(
         repo.SQLiteSubjectRepository(db),

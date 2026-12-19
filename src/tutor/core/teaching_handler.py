@@ -7,16 +7,18 @@ can never appear here (P08).
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from tutor.analysis.deep_analysis import topic_key
+from tutor.assessment import memory
 from tutor.assessment.assessor import Assessor
 from tutor.assessment.rubric import mastery_score
 from tutor.channels.base import OutboundReply
 from tutor.core import concept_matcher
+from tutor.core.jobs import JobRunner
 from tutor.core.plan_service import PlanService
 from tutor.domain.models import (
     Attempt,
@@ -25,6 +27,8 @@ from tutor.domain.models import (
     ConceptOrigin,
     ConceptRubric,
     GradeResult,
+    Lesson,
+    LessonKind,
     MasteryRecord,
     MisconceptionRecord,
     ProgressStatus,
@@ -37,11 +41,13 @@ from tutor.domain.models import (
 from tutor.repositories.base import (
     AttemptRepository,
     ConceptRepository,
+    LessonRepository,
     MasteryRepository,
     MisconceptionRepository,
     SubjectStateRepository,
     TraceRepository,
 )
+from tutor.teaching.claims import ClaimExtractor
 from tutor.teaching.writer import Writer
 
 logger = logging.getLogger(__name__)
@@ -52,7 +58,24 @@ PHASE_CONFIRM_EXTRA = "confirm_extra"
 PHASE_AWAIT_ANSWER = "await_answer"
 
 IDK_PHRASES = {"i don't know", "i dont know", "idk", "no idea", "not sure"}
-KNOWN_PHRASES = {"i already know this", "already know", "i know this", "skip"}
+# P03: claims of understanding are verified with a new question, never taken on trust.
+KNOWN_PHRASES = {
+    "i already know this",
+    "already know",
+    "i know this",
+    "i know",
+    "i understand",
+    "i understood",
+    "got it",
+    "understood",
+    "makes sense",
+    "i get it",
+    "ok got it",
+    "skip",
+}
+GAP_PHRASES = {"explain the gap", "explain it another way", "re-teach", "reteach", "explain again"}
+GAP_BUTTONS = ["Explain the gap", "next"]
+RETENTION_CHECK_AFTER = timedelta(days=3)
 NEXT_PHRASES = {"next", "next topic", "what next", "continue", "start", "go"}
 TEACH_ANYWAY = "teach it anyway"
 CHECK_BUTTONS = ["I don't know", "I already know this"]
@@ -74,7 +97,15 @@ class TeachingHandler:
         plans: PlanService,
         writer: Writer,
         assessor: Assessor,
+        lessons: LessonRepository,
+        claims: ClaimExtractor,
+        jobs: JobRunner,
+        clock: Callable[[], datetime] = utc_now,
     ) -> None:
+        self._lessons = lessons
+        self._claims = claims
+        self._jobs = jobs
+        self._clock = clock
         self._states = states
         self._concepts = concepts
         self._mastery = mastery
@@ -110,6 +141,9 @@ class TeachingHandler:
         phase = state.get("phase", PHASE_CHOOSE_TOPIC)
         if phase == PHASE_AWAIT_ANSWER:
             async for part in self._check_answer(ref, state, text):
+                yield part
+        elif state.get("gap") and text.lower().strip(" .!") in GAP_PHRASES:
+            async for part in self._reteach_gap(ref, profile, state):
                 yield part
         elif phase == PHASE_CONFIRM_EXTRA and text.lower().strip() == TEACH_ANYWAY:
             concept = self._extra_concept(ref, state.get("pending_topic", ""))
@@ -169,17 +203,65 @@ class TeachingHandler:
             yield delta
         chunk = "".join(parts).strip()
         self._mark_taught(ref, concept.concept_id)
-        self._trace(ref, "writer", "chunk", {"concept_id": concept.concept_id, "chars": len(chunk)})
-        question = await self._assessor.make_question(chunk)
-        self._trace(ref, "assessor", "question", asdict(question))
         state.clear()
+        state.update(concept_id=concept.concept_id, title=label, base_chunk=chunk)
+        async for part in self._ask(ref, state, chunk, LessonKind.TEACH, intro="Check your understanding: "):
+            yield part
+
+    async def _reteach_gap(
+        self, ref: SubjectRef, profile: UserProfile, state: dict[str, Any]
+    ) -> AsyncIterator[str | OutboundReply]:
+        """P03: re-teach only the missing ideas, then check them with a new question."""
+        gap = list(state.pop("gap"))
+        parts: list[str] = []
+        async for delta in self._writer.stream_gap(
+            state["title"], profile, state.get("base_chunk", state["chunk"]), gap
+        ):
+            parts.append(delta)
+            yield delta
+        chunk = "".join(parts).strip()
+        async for part in self._ask(ref, state, chunk, LessonKind.GAP, intro="Let's check just that part: "):
+            yield part
+
+    async def _ask(
+        self,
+        ref: SubjectRef,
+        state: dict[str, Any],
+        chunk: str,
+        kind: LessonKind | None,
+        *,
+        intro: str,
+        verify: bool = False,
+    ) -> AsyncIterator[OutboundReply]:
+        """Store the lesson, queue its claims, and ask a question never asked before on this concept."""
+        concept_id = state["concept_id"]
+        if kind is not None and chunk:  # verify questions reuse the existing lesson
+            lesson_id = self._lessons.add(
+                Lesson(ref, concept_id, kind, chunk, self._writer.model_id, created_at=self._clock())
+            )
+            self._trace(ref, "writer", "chunk", {"concept_id": concept_id, "kind": kind.value, "chars": len(chunk)})
+            await self._jobs.submit(
+                f"claims:{lesson_id}",
+                lambda: self._claims.record(ref, concept_id, lesson_id, chunk, self._writer.model_id),
+            )
+        asked = self._asked(ref, state)
+        question = await self._assessor.make_question(chunk, avoid=tuple(asked))
+        self._trace(ref, "assessor", "question", asdict(question))
         state.update(
-            phase=PHASE_AWAIT_ANSWER, concept_id=concept.concept_id, title=label, chunk=chunk, question=asdict(question)
+            phase=PHASE_AWAIT_ANSWER,
+            chunk=chunk,
+            question=asdict(question),
+            asked=[*asked, question.prompt],
+            verify=verify,
         )
         yield OutboundReply(
-            f"Check your understanding: {question.prompt}\n(Answer in your own words; any wording is fine.)",
-            buttons=CHECK_BUTTONS,
+            f"{intro}{question.prompt}\n(Answer in your own words; any wording is fine.)", buttons=CHECK_BUTTONS
         )
+
+    def _asked(self, ref: SubjectRef, state: dict[str, Any]) -> list[str]:
+        """Every question already asked on this concept, from history and this session."""
+        history = [a.question for a in self._attempts.for_concept(ref, state["concept_id"])]
+        return list(dict.fromkeys([*history, *state.get("asked", [])]))
 
     async def _check_answer(
         self, ref: SubjectRef, state: dict[str, Any], answer: str
@@ -188,26 +270,39 @@ class TeachingHandler:
         concept_id = state["concept_id"]
         lowered = answer.lower().strip(" .!")
         if lowered in KNOWN_PHRASES:
-            state.update(phase=PHASE_CHOOSE_TOPIC)
-            yield OutboundReply("Noted. Type a topic, or 'next' for the next planned topic.")
+            intro = "Great, let's confirm it with a different question, in your own words: "
+            async for part in self._ask(ref, state, state["chunk"], None, intro=intro, verify=True):
+                yield part
             return
         if lowered in IDK_PHRASES:
             ideas = "\n".join(f"- {i}" for i in question.rubric.required_ideas)
-            self._attempts.add(Attempt(ref, concept_id, question.prompt, answer, None))
-            state.update(phase=PHASE_CHOOSE_TOPIC)
-            yield OutboundReply(f"No problem. The key ideas are:\n{ideas}\nType 'next' to continue.")
+            self._record_attempt(ref, concept_id, question, answer, None, None)
+            state.update(phase=PHASE_CHOOSE_TOPIC, gap=list(question.rubric.required_ideas))
+            yield OutboundReply(
+                f"No problem. The key ideas are:\n{ideas}\nWant me to explain them another way, or move on?",
+                buttons=["Explain it another way", "next"],
+            )
             return
         result = await self._assessor.grade(question, answer)
         feedback = format_feedback(result)
         self._record_grade(ref, concept_id, question, answer, result, feedback)
-        state.update(phase=PHASE_CHOOSE_TOPIC)
-        yield OutboundReply(feedback + "\n\nType 'next' for the next planned topic, or name a topic.")
+        verified = state.get("verify")
+        state.update(phase=PHASE_CHOOSE_TOPIC, verify=False)
+        if result.verdict is Verdict.UNDERSTOOD:
+            state.pop("gap", None)
+            lead = "Confirmed: you do know this. " if verified else ""
+            yield OutboundReply(lead + feedback + "\n\nType 'next' for the next planned topic, or name a topic.")
+            return
+        state["gap"] = list(result.missing_ideas) or list(question.rubric.required_ideas)
+        yield OutboundReply(
+            feedback + "\n\nI can re-teach just the missing part, or we can move on.", buttons=GAP_BUTTONS
+        )
 
     def _mark_taught(self, ref: SubjectRef, concept_id: str) -> None:
         record = self._mastery.get(ref, concept_id) or MasteryRecord(ref, concept_id)
         if record.progress is ProgressStatus.NOT_STARTED:
             record.progress = ProgressStatus.TAUGHT
-            record.updated_at = utc_now()
+            record.updated_at = self._clock()
             self._mastery.upsert(record)
 
     def _record_grade(
@@ -219,30 +314,76 @@ class TeachingHandler:
         result: GradeResult,
         feedback: str,
     ) -> None:
-        """Store the attempt, update mastery, and keep a misconception record for wrong/partial answers (P01)."""
+        """Store the attempt, update mastery and memory layer, and keep misconception records (P01)."""
+        self._trace(ref, "assessor", "grade", grade_trace(result))
+        reasoning_ok = result.misconception is None  # a right conclusion reached through an error is not understanding
+        self._record_attempt(ref, concept_id, question, answer, result, reasoning_ok)
+        now = self._clock()
+        if result.verdict is Verdict.UNDERSTOOD:
+            for record in self._misconceptions.for_subject(ref, unresolved_only=True):
+                if record.concept_id == concept_id and record.record_id is not None:
+                    self._misconceptions.resolve(ref, record.record_id, now, now + RETENTION_CHECK_AFTER)
+            return
+        missing = "; ".join(result.missing_ideas)
+        self._misconceptions.add(
+            MisconceptionRecord(
+                ref,
+                concept_id,
+                answer,
+                result.verdict,
+                result.misconception or f"missing ideas: {missing}",
+                feedback,
+                created_at=now,
+            )
+        )
+
+    def _record_attempt(
+        self,
+        ref: SubjectRef,
+        concept_id: str,
+        question: CheckQuestion,
+        answer: str,
+        result: GradeResult | None,
+        reasoning_ok: bool | None,
+    ) -> None:
+        """Append the attempt, then recompute score and memory layer from the full history (P05)."""
+        now = self._clock()
+        verdict = result.verdict if result else None
         self._attempts.add(
-            Attempt(ref, concept_id, question.prompt, answer, result.verdict, None, result.misconception)
+            Attempt(
+                ref,
+                concept_id,
+                question.prompt,
+                answer,
+                verdict,
+                reasoning_ok,
+                result.misconception if result else None,
+                now,
+                question.rubric.required_ideas,
+            )
         )
         record = self._mastery.get(ref, concept_id) or MasteryRecord(ref, concept_id)
-        new = mastery_score(result)
+        new = mastery_score(result) if result else 0.0
         record.score = new if record.attempts == 0 else NEW_SCORE_WEIGHT * new + (1 - NEW_SCORE_WEIGHT) * record.score
         record.attempts += 1
         record.progress = ProgressStatus.PRACTISED
-        record.updated_at = utc_now()
-        self._mastery.upsert(record)
-        if result.verdict is not Verdict.UNDERSTOOD:
-            missing = "; ".join(result.missing_ideas)
-            self._misconceptions.add(
-                MisconceptionRecord(
-                    ref,
-                    concept_id,
-                    answer,
-                    result.verdict,
-                    result.misconception or f"missing ideas: {missing}",
-                    feedback,
-                )
+        record.updated_at = now
+        decision = memory.assess(record.layer, record.layer_since, self._attempts.for_concept(ref, concept_id))
+        if decision.changed:
+            self._trace(
+                ref,
+                "memory",
+                "layer_change",
+                {
+                    "concept_id": concept_id,
+                    "from": record.layer.value,
+                    "to": decision.layer.value,
+                    "reason": decision.reason,
+                },
             )
-        self._trace(ref, "assessor", "grade", grade_trace(result))
+            record.layer_since = decision.independent_count
+        record.layer, record.layer_reason = decision.layer, decision.reason
+        self._mastery.upsert(record)
 
     def _trace(self, ref: SubjectRef, agent: str, step: str, payload: dict[str, Any]) -> None:
         self._traces.append(ref.user_id, agent, step, payload, subject_code=ref.subject_code)

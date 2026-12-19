@@ -16,7 +16,10 @@ from typing import Any
 
 from tutor.domain.models import (
     Attempt,
+    Claim,
+    ClaimStatus,
     Concept,
+    Lesson,
     MasteryRecord,
     MisconceptionRecord,
     ReviewItem,
@@ -153,6 +156,10 @@ class AttemptRepository(ABC):
     def for_concept(self, ref: SubjectRef, concept_id: str) -> list[Attempt]:
         """Attempts on one concept, oldest first."""
 
+    @abstractmethod
+    def for_subject(self, ref: SubjectRef) -> list[Attempt]:
+        """All attempts of one subject, oldest first."""
+
 
 class MisconceptionRepository(ABC):
     """P01 misconception records; never deleted."""
@@ -216,3 +223,27 @@ class DocumentRepository(ABC):
     @abstractmethod
     def list(self, ref: SubjectRef) -> list[dict[str, Any]]:
         """Uploads of one subject."""
+
+
+class LessonRepository(ABC):
+    """Taught chunks per subject."""
+
+    @abstractmethod
+    def add(self, lesson: Lesson) -> int:
+        """Store a lesson and return its id."""
+
+    @abstractmethod
+    def for_subject(self, ref: SubjectRef) -> list[Lesson]:
+        """Lessons of one subject, oldest first."""
+
+
+class ClaimRepository(ABC):
+    """Claims to verify (consumed by the Stage 8 Verifier)."""
+
+    @abstractmethod
+    def add_many(self, claims: list[Claim]) -> None:
+        """Queue claims."""
+
+    @abstractmethod
+    def for_subject(self, ref: SubjectRef, status: ClaimStatus | None = None) -> list[Claim]:
+        """Claims of one subject, optionally filtered by status."""

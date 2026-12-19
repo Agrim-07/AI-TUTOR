@@ -8,8 +8,12 @@ from typing import Any
 
 from tutor.domain.models import (
     Attempt,
+    Claim,
+    ClaimStatus,
     Concept,
     ConceptOrigin,
+    Lesson,
+    LessonKind,
     MasteryRecord,
     MemoryLayer,
     MisconceptionRecord,
@@ -21,8 +25,10 @@ from tutor.domain.models import (
 from tutor.repositories.base import (
     ArtifactRepository,
     AttemptRepository,
+    ClaimRepository,
     ConceptRepository,
     DocumentRepository,
+    LessonRepository,
     MasteryRepository,
     MisconceptionRepository,
     ReviewRepository,
@@ -113,14 +119,14 @@ def _concept(row: tuple) -> Concept:
 class SQLiteMasteryRepository(_Scoped, MasteryRepository):
     """Per-concept mastery rows."""
 
-    _COLUMNS = "concept_id, score, attempts, progress, layer, layer_reason, updated_at"
+    _COLUMNS = "concept_id, score, attempts, progress, layer, layer_reason, updated_at, layer_since"
 
     def upsert(self, record: MasteryRecord) -> None:
         """Insert or update a mastery record (the concept must exist in the same subject)."""
         with self._db.connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO mastery (user_id, subject_code, scope, concept_id, score, attempts, progress,"
-                " layer, layer_reason, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " layer, layer_reason, updated_at, layer_since) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     *_key(record.subject),
                     record.concept_id,
@@ -130,6 +136,7 @@ class SQLiteMasteryRepository(_Scoped, MasteryRepository):
                     record.layer.value,
                     record.layer_reason,
                     record.updated_at.isoformat(),
+                    record.layer_since,
                 ),
             )
 
@@ -150,9 +157,17 @@ class SQLiteMasteryRepository(_Scoped, MasteryRepository):
 
 
 def _mastery(ref: SubjectRef, row: tuple) -> MasteryRecord:
-    cid, score, attempts, progress, layer, reason, updated = row
+    cid, score, attempts, progress, layer, reason, updated, since = row
     return MasteryRecord(
-        ref, cid, score, attempts, ProgressStatus(progress), MemoryLayer(layer), reason, datetime.fromisoformat(updated)
+        ref,
+        cid,
+        score,
+        attempts,
+        ProgressStatus(progress),
+        MemoryLayer(layer),
+        reason,
+        datetime.fromisoformat(updated),
+        since,
     )
 
 
@@ -164,7 +179,7 @@ class SQLiteAttemptRepository(_Scoped, AttemptRepository):
         with self._db.connect() as conn:
             conn.execute(
                 "INSERT INTO attempts (user_id, subject_code, scope, concept_id, question, answer, verdict,"
-                " reasoning_ok, misconception, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " reasoning_ok, misconception, created_at, ideas) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     *_key(attempt.subject),
                     attempt.concept_id,
@@ -174,29 +189,38 @@ class SQLiteAttemptRepository(_Scoped, AttemptRepository):
                     None if attempt.reasoning_ok is None else int(attempt.reasoning_ok),
                     attempt.misconception,
                     attempt.created_at.isoformat(),
+                    json.dumps(list(attempt.ideas)),
                 ),
             )
 
     def for_concept(self, ref: SubjectRef, concept_id: str) -> list[Attempt]:
         """Attempts on one concept, oldest first."""
+        return self._select(ref, " AND concept_id = ?", (concept_id,))
+
+    def for_subject(self, ref: SubjectRef) -> list[Attempt]:
+        """All attempts of one subject, oldest first."""
+        return self._select(ref, "", ())
+
+    def _select(self, ref: SubjectRef, extra: str, params: tuple) -> list[Attempt]:
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT question, answer, verdict, reasoning_ok, misconception, created_at FROM attempts"
-                f" WHERE {SCOPED} AND concept_id = ? ORDER BY id",
-                (*_key(ref), concept_id),
+                "SELECT concept_id, question, answer, verdict, reasoning_ok, misconception, created_at, ideas"
+                f" FROM attempts WHERE {SCOPED}{extra} ORDER BY id",
+                (*_key(ref), *params),
             ).fetchall()
         return [
             Attempt(
                 ref,
-                concept_id,
+                cid,
                 q,
                 a,
                 Verdict(v) if v else None,
                 None if ok is None else bool(ok),
                 m,
                 datetime.fromisoformat(created),
+                tuple(json.loads(ideas)),
             )
-            for q, a, v, ok, m, created in rows
+            for cid, q, a, v, ok, m, created, ideas in rows
         ]
 
 
@@ -329,3 +353,74 @@ class SQLiteDocumentRepository(_Scoped, DocumentRepository):
             ).fetchall()
         keys = ("id", "kind", "filename", "path", "sha256", "created_at")
         return [dict(zip(keys, row, strict=True)) for row in rows]
+
+
+class SQLiteLessonRepository(_Scoped, LessonRepository):
+    """Taught chunks."""
+
+    def add(self, lesson: Lesson) -> int:
+        """Store a lesson and return its id."""
+        with self._db.connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO lessons (user_id, subject_code, scope, concept_id, kind, content, model_id, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    *_key(lesson.subject),
+                    lesson.concept_id,
+                    lesson.kind.value,
+                    lesson.content,
+                    lesson.model_id,
+                    lesson.created_at.isoformat(),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def for_subject(self, ref: SubjectRef) -> list[Lesson]:
+        """Lessons of one subject, oldest first."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT id, concept_id, kind, content, model_id, created_at FROM lessons WHERE {SCOPED} ORDER BY id",
+                _key(ref),
+            ).fetchall()
+        return [
+            Lesson(ref, cid, LessonKind(kind), content, model, datetime.fromisoformat(created), lid)
+            for lid, cid, kind, content, model, created in rows
+        ]
+
+
+class SQLiteClaimRepository(_Scoped, ClaimRepository):
+    """Claims to verify."""
+
+    def add_many(self, claims: list[Claim]) -> None:
+        """Queue claims."""
+        with self._db.connect() as conn:
+            conn.executemany(
+                "INSERT INTO claims (user_id, subject_code, scope, concept_id, lesson_id, claim, source_model, status,"
+                " created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                [
+                    (
+                        *_key(c.subject),
+                        c.concept_id,
+                        c.lesson_id,
+                        c.text,
+                        c.source_model,
+                        c.status.value,
+                        c.created_at.isoformat(),
+                    )
+                    for c in claims
+                ],
+            )
+
+    def for_subject(self, ref: SubjectRef, status: ClaimStatus | None = None) -> list[Claim]:
+        """Claims of one subject, optionally filtered by status."""
+        extra, params = (" AND status = ?", (status.value,)) if status else ("", ())
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, concept_id, lesson_id, claim, source_model, status, created_at FROM claims"
+                f" WHERE {SCOPED}{extra} ORDER BY id",
+                (*_key(ref), *params),
+            ).fetchall()
+        return [
+            Claim(ref, cid, lid, text, model, ClaimStatus(st), datetime.fromisoformat(created), claim_id)
+            for claim_id, cid, lid, text, model, st, created in rows
+        ]

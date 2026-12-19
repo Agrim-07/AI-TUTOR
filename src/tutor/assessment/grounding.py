@@ -63,15 +63,42 @@ def grounding_problems(question: CheckQuestion, chunk: str) -> list[str]:
 
 
 def fallback_question(question_id: str, chunk: str) -> CheckQuestion:
-    """Build a safe explain-it-back question whose single rubric idea is the chunk's opening (core) sentence."""
-    paragraphs = [p.strip() for p in chunk.split("\n") if len(p.strip()) > 40]
-    ideas = (_first_sentence(paragraphs[0] if paragraphs else chunk),)
+    """Build a safe explain-it-back question whose rubric idea is the chunk's first EXPLANATORY sentence.
+
+    Headings and labels ("Core idea:", "The core idea is Deadlocks.") are skipped: a label-like idea lets
+    almost any answer that names the topic pass, which a live run showed (a wrong answer graded understood).
+    """
+    sentence = _explanatory_sentence(chunk) or _first_sentence(chunk)
     return CheckQuestion(
         question_id=question_id,
         kind="short",
         prompt="In your own words, explain the main idea of what you just read, and give an example of your own.",
-        rubric=ConceptRubric(required_ideas=ideas),
+        rubric=ConceptRubric(required_ideas=(sentence,)),
     )
+
+
+_HEADER = re.compile(
+    r"^\s*(?:\*\*)?(core idea|the core idea|why it matters|example|worked example)\b[^:.]*[:.]?\s*", re.I
+)
+_LABEL = re.compile(r"^(?:the )?(?:core|main) idea (?:is|here is|of this)\b", re.I)
+_EXPLAINS = re.compile(
+    r"\b(when|because|so that|so|which|that|means|causes?|allows?|lets|uses?|happens|occurs|if|by|until|"
+    r"while|stores?|returns?|removes?|adds?|waits?|holds?|prevents?|needs?|depends)\b",
+    re.I,
+)
+EXPLANATORY_MIN_WORDS = 8
+
+
+def _explanatory_sentence(chunk: str) -> str | None:
+    """First sentence that explains something (has a relation word and enough content), not a label."""
+    for paragraph in (p.strip() for p in chunk.split("\n") if p.strip()):
+        for sentence in re.split(r"(?<=[.!?])\s+", _HEADER.sub("", paragraph)):
+            sentence = sentence.strip().strip("*").strip()
+            if _LABEL.match(sentence) or len(sentence.split()) < EXPLANATORY_MIN_WORDS:
+                continue
+            if _EXPLAINS.search(sentence):
+                return sentence
+    return None
 
 
 def _first_sentence(text: str) -> str:
