@@ -1,8 +1,10 @@
 """Telegram channel: bridge logic, real adapter handlers with fake updates (no network), log redaction."""
 
+import itertools
 import json
 import logging
 import traceback
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -52,12 +54,20 @@ class FakeTutor:
         return ExportedFile("notes.pdf", b"%PDF-1.4") if kind is ExportKind.NOTES else None
 
 
-def fake_update(text="hi", user_id=42, document=None, photo=None):
+_message_ids = itertools.count(1000)  # Telegram numbers a chat's messages in order, both directions
+
+
+def fake_update(text="hi", user_id=42, document=None, photo=None, sent_at=None):
+    async def sent(*args, **kwargs):
+        return SimpleNamespace(message_id=next(_message_ids))
+
     message = SimpleNamespace(
+        message_id=next(_message_ids),
+        date=sent_at or datetime.now(UTC),
         text=text,
         document=document,
         photo=photo or [],
-        reply_text=AsyncMock(),
+        reply_text=AsyncMock(side_effect=sent),
         reply_document=AsyncMock(),
     )
     return SimpleNamespace(
@@ -244,3 +254,5 @@ def test_bot_token_and_keys_are_redacted_from_log_lines():
     record = logging.LogRecord("httpx", logging.INFO, __file__, 1, "POST %s", (f"/bot{TOKEN}/x",), None)
     assert TOKEN not in JsonFormatter().format(record)
     assert redact(f"The token `{TOKEN}` was rejected") == "The token `<redacted>` was rejected"
+    download = "GET https://api.telegram.org/file/bot" + TOKEN.replace(":", "%3A") + "/documents/file_0.pdf"
+    assert redact(download) == "GET https://api.telegram.org/file/bot<redacted>/documents/file_0.pdf"

@@ -28,6 +28,8 @@ class ChatRequest(BaseModel):
     """Body of POST /api/chat (the user id comes from the IdentityResolver, never from the body)."""
 
     message: str = Field(default="", max_length=20000)
+    # The check question on screen when the user sent this ("" = none yet; missing = an old client).
+    reply_to: str | None = Field(default=None, max_length=64)
 
 
 def _sse(event: dict[str, object]) -> str:
@@ -44,7 +46,15 @@ async def _stream_parts(parts: AsyncIterator[str | OutboundReply]) -> AsyncItera
     try:
         async for part in parts:
             if isinstance(part, OutboundReply):
-                yield _sse({"type": "reply", "text": part.text, "buttons": part.buttons, "files": part.files})
+                yield _sse(
+                    {
+                        "type": "reply",
+                        "text": part.text,
+                        "buttons": part.buttons,
+                        "files": part.files,
+                        "question_id": part.question_id,
+                    }
+                )
             else:
                 yield _sse({"type": "delta", "text": part})
     except Exception:  # last-resort boundary: never leak internals to the browser
@@ -92,7 +102,7 @@ def create_web_app(
     async def chat(request: ChatRequest, user_id: str = current_user) -> StreamingResponse:
         if len(request.message) > max_message_chars:
             raise HTTPException(status_code=413, detail=f"Message too long (max {max_message_chars} characters).")
-        inbound = InboundMessage(user_id=user_id, text=request.message)
+        inbound = InboundMessage(user_id=user_id, text=request.message, reply_to=request.reply_to)
         return StreamingResponse(
             _event_stream(tutor, inbound),
             media_type="text/event-stream",

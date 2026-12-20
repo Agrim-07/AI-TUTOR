@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from dataclasses import replace
 
 from tutor.assessment.grounding import fallback_question, grounding_problems
-from tutor.assessment.rubric import decide_verdict, evidence_in_answer, verify_judgements
+from tutor.assessment.rubric import (
+    decide_verdict,
+    evidence_in_answer,
+    place_evidence,
+    quoted_verbatim,
+    shared_words,
+    verify_judgements,
+)
 from tutor.domain.models import CheckQuestion, ConceptRubric, GradeResult, IdeaJudgement
 from tutor.llm.base import ChatMessage, LLMProvider, Role
 from tutor.llm.json_utils import ModelOutputError, extract_json_object
@@ -17,6 +25,7 @@ from tutor.teaching import prompts
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 2
+PROMPT_TAGS = re.compile(r"</?student>")  # the model sometimes copies the tags around the answer into a quote
 QUESTION_ATTEMPTS = 3
 NEAR_DUPLICATE = 0.6  # word-set overlap (Jaccard) above which a question counts as repeated
 REPHRASED_FALLBACK = "Without looking back, and using a new example of your own: "
@@ -68,11 +77,12 @@ class Assessor:
         dropped = [j.idea for j, v in zip(judgements, verified, strict=True) if j.present and not v.present]
         if dropped:
             logger.info("dropped %d 'present' judgements without evidence in the answer", len(dropped))
+        verified = place_evidence(verified)
         attempted = data.get("not_an_answer") is not True
         # No second "re-check" pass for missed paraphrases: on llama3.2:3b it over-credited partial and wrong
         # answers (13/25 vs 17/25 without it on tests/eval/grading_cases.json; docs/GRADER_COMPARISON.md).
-        misconception = _supported_misconception(data, answer, verified)
-        result = decide_verdict(tuple(verified), misconception)
+        misconception, quote = _supported_misconception(data, answer, verified)
+        result = decide_verdict(tuple(verified), misconception, quote)
         return result if attempted else replace(result, attempted=False)
 
     async def _ask_json(self, system: str, user: str) -> dict:
@@ -106,26 +116,27 @@ def _question_from_json(data: dict) -> CheckQuestion:
     )
 
 
-def _supported_misconception(data: dict, answer: str, judgements: list[IdeaJudgement]) -> str | None:
-    """Keep a named misconception only if the student's own words state it.
+def _supported_misconception(data: dict, answer: str, judgements: list[IdeaJudgement]) -> tuple[str | None, str | None]:
+    """Keep a named misconception (and its quote) only if the student's own words state it.
 
     Small models invent misconceptions, even ones the answer contradicts ("oldest action undone first"
-    for "the last thing you did gets undone first"). So the model must quote the answer, the quote must be
-    in the answer, and it must not be the same words that earned credit for a required idea.
+    for "the last thing you did gets undone first"). So the model must quote the answer word for word, the quote
+    must be about the named misconception (share a content word with it), and it must not be the same words
+    that earned credit for a required idea.
     """
     name = data.get("misconception")
     name = str(name).strip() if name else ""
     if not name or name.lower() in {"none", "null", "n/a"}:
-        return None
-    quote = str(data.get("misconception_evidence") or "").strip()
-    if not evidence_in_answer(quote, answer):
+        return None, None
+    quote = PROMPT_TAGS.sub("", str(data.get("misconception_evidence") or "")).strip()
+    if not quoted_verbatim(quote, answer) or not shared_words(quote, name):
         logger.info("dropped a misconception the answer does not state")
-        return None
+        return None, None
     credited = [j.evidence for j in judgements if j.present and j.evidence]
     if any(evidence_in_answer(quote, evidence) and evidence_in_answer(evidence, quote) for evidence in credited):
         logger.info("dropped a misconception quoted from words that earned credit")
-        return None
-    return name
+        return None, None
+    return name, quote
 
 
 def _align_judgements(required: tuple[str, ...], raw_ideas: list) -> list[IdeaJudgement]:

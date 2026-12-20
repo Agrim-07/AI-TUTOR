@@ -20,7 +20,7 @@ Q1 = {"question": "Why do programs use system calls?", "required_ideas": [IDEA],
 BAD = {
     "ideas": [{"idea": IDEA, "present": False}],
     "misconception": "thinks programs talk to hardware directly",
-    "misconception_evidence": "programs talk to the disk directly",
+    "misconception_evidence": "<b>talk</b> to the disk",
 }
 CLAIMS = {"claims": ["An operating system manages hardware."]}
 CHECKS = {"checks": [{"n": 1, "verdict": "agree", "note": ""}]}  # the Verifier's cross-check

@@ -25,7 +25,7 @@ from telegram.error import Conflict, NetworkError, TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 from tutor.channels.base import ChannelAdapter, TutorPort
-from tutor.channels.telegram.bridge import EXPORT_COMMANDS, HELP_TEXT, ChatMessage, TelegramBridge
+from tutor.channels.telegram.bridge import EXPORT_COMMANDS, HELP_TEXT, ChatLog, ChatMessage, TelegramBridge
 
 logger = logging.getLogger(__name__)
 MAX_RETRY_SECONDS = 30.0
@@ -38,6 +38,7 @@ class TelegramAdapter(ChannelAdapter):
     def __init__(self, tutor: TutorPort, token: str, bridge: TelegramBridge) -> None:
         super().__init__(tutor)
         self._bridge = bridge
+        self._log = ChatLog()
         self._app = Application.builder().token(token).build()
         self._app.add_handler(CommandHandler("start", self._on_start))
         self._app.add_handler(CommandHandler("help", self._on_help))
@@ -67,7 +68,9 @@ class TelegramAdapter(ChannelAdapter):
                 delay = min(delay * 2, MAX_RETRY_SECONDS)
         await self._app.start()
         await self._app.updater.start_polling(
-            allowed_updates=Update.ALL_TYPES, bootstrap_retries=-1, error_callback=self._on_polling_error
+            allowed_updates=[Update.MESSAGE],  # not edits: an edited old answer is not a new answer
+            bootstrap_retries=-1,
+            error_callback=self._on_polling_error,
         )
         logger.info("telegram bot polling as @%s", self._app.bot.username)
 
@@ -83,7 +86,7 @@ class TelegramAdapter(ChannelAdapter):
 
     async def _on_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._guard(update, context):
-            await self._send(update, await self._bridge.on_text(update.effective_user.id, ""))
+            await self._reply_to_text(update, "")
 
     async def _on_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._guard(update, context):
@@ -96,8 +99,13 @@ class TelegramAdapter(ChannelAdapter):
 
     async def _on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._guard(update, context):
-            text = update.effective_message.text or ""
-            await self._send(update, await self._bridge.on_text(update.effective_user.id, text))
+            await self._reply_to_text(update, update.effective_message.text or "")
+
+    async def _reply_to_text(self, update: Update, text: str) -> None:
+        message = update.effective_message
+        reply_to = self._log.replies_to(update.effective_chat.id, message.message_id)
+        answer = await self._bridge.on_text(update.effective_user.id, text, reply_to=reply_to, sent_at=message.date)
+        await self._send(update, answer)
 
     async def _on_file(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not await self._guard(update, context):
@@ -146,14 +154,18 @@ class TelegramAdapter(ChannelAdapter):
         if not self._bridge.is_allowed(user.id):
             await update.effective_message.reply_text(NOT_ALLOWED.format(user_id=user.id))
             return False
+        if not self._log.first_time(update.effective_chat.id, update.effective_message.message_id):
+            logger.warning("ignored a repeated telegram update")
+            return False
         await context.bot.send_chat_action(update.effective_chat.id, ChatAction.TYPING)
         return True
 
-    @staticmethod
-    async def _send(update: Update, messages: list[ChatMessage]) -> None:
+    async def _send(self, update: Update, messages: list[ChatMessage]) -> None:
         for message in messages:
             markup: Any = None
             if message.buttons:
                 rows = [[KeyboardButton(label)] for label in message.buttons]
                 markup = ReplyKeyboardMarkup(rows, resize_keyboard=True, one_time_keyboard=True)
-            await update.effective_message.reply_text(message.text or "…", reply_markup=markup)
+            sent = await update.effective_message.reply_text(message.text or "…", reply_markup=markup)
+            if message.question_id:
+                self._log.question_shown(update.effective_chat.id, sent.message_id, message.question_id)

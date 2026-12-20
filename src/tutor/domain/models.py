@@ -153,6 +153,7 @@ class GradeResult:
     verdict: Verdict
     judgements: tuple[IdeaJudgement, ...]
     misconception: str | None = None
+    misconception_evidence: str | None = None  # the student's own words that state it
     attempted: bool = True  # False: the grader thinks the text is not an attempt to answer at all
 
     @property

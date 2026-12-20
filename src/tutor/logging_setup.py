@@ -10,11 +10,11 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 # Secrets that libraries put in log lines: Telegram puts the bot token in every Bot API URL
-# (https://api.telegram.org/bot<TOKEN>/getUpdates), which httpx logs at INFO, and python-telegram-bot
-# quotes a rejected token in its error text ("The token `<TOKEN>` was rejected"); also bearer keys.
+# (https://api.telegram.org/bot<TOKEN>/getUpdates), which httpx logs at INFO; python-telegram-bot URL-encodes
+# its colon (%3A) when downloading files, and quotes a rejected token in its error text; also bearer keys.
 _SECRET_PATTERNS = (
-    (re.compile(r"bot\d{5,}:[A-Za-z0-9_-]{20,}"), "bot<redacted>"),
-    (re.compile(r"\d{6,}:[A-Za-z0-9_-]{30,}"), "<redacted>"),
+    (re.compile(r"(?i)bot\d{5,}(?::|%3A)[A-Za-z0-9_-]{20,}"), "bot<redacted>"),
+    (re.compile(r"(?i)\d{6,}(?::|%3A)[A-Za-z0-9_-]{30,}"), "<redacted>"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1<redacted>"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"), "sk-<redacted>"),
 )

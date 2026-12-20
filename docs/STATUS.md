@@ -2,7 +2,7 @@
 
 **Machine:** Windows 11, RTX 3050 (4 GB), Ollama 0.40.24.
 
-**Tests:** 246 automated tests pass, with every model and network call mocked. Lint is clean.
+**Tests:** 263 automated tests pass, with every model and network call mocked. Lint is clean.
 
 ## What works, honestly
 
@@ -31,7 +31,7 @@
 | Item 5b: rule guardrails (Stage 9, minimal) | ✓ | ✓ | ✓ (20 tests) | ✓ | tested through the real core; not demoed live |
 | Item 4: `run.bat`, `stop.bat`, `run_tests.bat`, `--demo` | ✓ | ✓ | ✓ | ✓ | ✓ 19 Dec |
 | Model router and tiers; `ModelSwapGate` for a 4 GB GPU | ✓ | ✓ | ✓ | ✓ | ✓ small and default tiers |
-| Telegram bot (separate process) | ✓ | ✓ | ✓ (mock) | ✓ | partly: 20 Dec, connects and replies; lessons and uploads not tried live |
+| Telegram bot (separate process) | ✓ | ✓ | ✓ (mock) | ✓ | partly: 20 Dec, lessons and uploads used live; the stale-reply fix is tested on Telegram with fakes only |
 | Item 3: Bedrock through Strands `BedrockModel` (one setting) | ✓ | ✓ | ✓ (mock, no AWS) | ✓ | ✗ Bedrock access pending |
 | Hosted OpenAI-compatible provider | ✓ | ✓ | ✓ (mock) | ✓ | ✗ no key added |
 | AWS EC2 deploy kit | ✓ | ✓ | `bash -n`, archive check | n/a | ✗ not run on a real instance |
@@ -62,7 +62,7 @@
    .\run_tests.bat
    ```
 
-   Expect `246 passed` and no ruff errors.
+   Expect `263 passed` and no ruff errors.
 2. **App:**
 
    ```powershell

@@ -7,11 +7,14 @@ active subject. Teaching lives in TeachingHandler; subjects in SubjectSetup; ing
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
+from weakref import WeakValueDictionary
 
 from tutor.channels.base import InboundMessage, OutboundReply
 from tutor.core import session
@@ -97,11 +100,27 @@ class TutorService:
         self._plans = plans
         self._teaching = teaching
         self._clock = clock
+        self._turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    def _turn_lock(self, user_id: str) -> asyncio.Lock:
+        """One turn at a time per user: overlapping turns would act on (and overwrite) the same state."""
+        return self._turns.setdefault(user_id, asyncio.Lock())
 
     # ------------------------------------------------------------------ entry points
 
     async def handle(self, message: InboundMessage) -> AsyncIterator[str | OutboundReply]:
-        """Process one user message and stream the reply. State is saved after every turn."""
+        """Process one user message and stream the reply. State is saved after every turn.
+
+        A message that arrives while an earlier turn is running waits for it. It keeps its arrival time,
+        so it can never be taken as the answer to a question that turn asks.
+        """
+        if message.received_at is None:
+            message = replace(message, received_at=self._clock())
+        async with self._turn_lock(message.user_id):
+            async for part in self._turn(message):
+                yield part
+
+    async def _turn(self, message: InboundMessage) -> AsyncIterator[str | OutboundReply]:
         user_id = message.user_id
         state = self._sessions.load(user_id)
         profile = self._profiles.get(user_id) or UserProfile(user_id=user_id)
@@ -118,7 +137,7 @@ class TutorService:
             if text.lower() in RESET_COMMANDS:
                 state, profile = {}, UserProfile(user_id=user_id)  # subjects and their history are kept
                 self._profiles.save(profile)
-            async for part in self._dispatch(profile, state, settings, text, new_session):
+            async for part in self._dispatch(profile, state, settings, replace(message, text=text), new_session):
                 yield self._checked(user_id, part)
         except (LLMError, ModelOutputError):
             logger.exception("model failure for user turn")
@@ -138,6 +157,11 @@ class TutorService:
 
     async def upload(self, user_id: str, filename: str, data: bytes) -> AsyncIterator[str | OutboundReply]:
         """The syllabus first; once the subject has one, every upload is a question paper (PYQ)."""
+        async with self._turn_lock(user_id):
+            async for part in self._upload_turn(user_id, filename, data):
+                yield part
+
+    async def _upload_turn(self, user_id: str, filename: str, data: bytes) -> AsyncIterator[str | OutboundReply]:
         settings = self._settings.get(user_id)
         ref = settings.active_subject()
         if ref is None:
@@ -181,8 +205,14 @@ class TutorService:
     # ------------------------------------------------------------------ routing
 
     async def _dispatch(
-        self, profile: UserProfile, state: dict[str, Any], settings: UserSettings, text: str, new_session: bool
+        self,
+        profile: UserProfile,
+        state: dict[str, Any],
+        settings: UserSettings,
+        message: InboundMessage,
+        new_session: bool,
     ) -> AsyncIterator[str | OutboundReply]:
+        text = message.text
         phase = state.get("phase")
         if phase is None:
             state.update(phase=USER_PHASE_PROFILE, answered=[])
@@ -196,7 +226,7 @@ class TutorService:
                 async for part in self._profile_step(profile, state, settings, text):
                     yield part
         else:
-            async for part in self._ready(profile, settings, text, new_session):
+            async for part in self._ready(profile, settings, message, new_session):
                 yield part
 
     async def _profile_step(
@@ -220,8 +250,9 @@ class TutorService:
             yield part
 
     async def _ready(
-        self, profile: UserProfile, settings: UserSettings, text: str, new_session: bool
+        self, profile: UserProfile, settings: UserSettings, message: InboundMessage, new_session: bool
     ) -> AsyncIterator[str | OutboundReply]:
+        text = message.text
         ref = settings.active_subject()
         if ref is None:  # profile reset, or legacy user without a subject
             subject = self._subjects.subject_for_profile(profile)
@@ -254,7 +285,7 @@ class TutorService:
             return
         state = self._teaching.state(ref)
         try:
-            async for part in self._subject_turn(ref, profile, settings, state, text, new_session):
+            async for part in self._subject_turn(ref, profile, settings, state, message, new_session):
                 yield part
         finally:
             self._teaching.save_state(ref, state)
@@ -265,9 +296,10 @@ class TutorService:
         profile: UserProfile,
         settings: UserSettings,
         state: dict[str, Any],
-        text: str,
+        message: InboundMessage,
         new_session: bool,
     ) -> AsyncIterator[str | OutboundReply]:
+        text = message.text
         if not self._subjects.has_scope(ref):
             async for part in self._await_syllabus(ref, state, text):
                 yield part
@@ -275,10 +307,10 @@ class TutorService:
         if not text:
             prefix = "Welcome back! " if new_session else ""
             reply = self._teaching.resume_prompt(ref, state)
-            yield OutboundReply(prefix + reply.text, reply.buttons)
+            yield OutboundReply(prefix + reply.text, reply.buttons, question_id=reply.question_id)
             return
         async for part in self._teaching.handle(
-            ref, profile, state, text, session.local_today(settings, self._clock())
+            ref, profile, state, message, session.local_today(settings, self._clock())
         ):
             yield part
 

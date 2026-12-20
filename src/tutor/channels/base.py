@@ -8,9 +8,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from tutor.core.export_service import ExportedFile, ExportKind
+
+NO_QUESTION_SEEN = ""
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,10 @@ class InboundMessage:
     text: str
     attachments: tuple[str, ...] = ()  # local file paths, already size-checked
     action: str | None = None  # e.g. "break", "wind_up", "flag_wrong"
+    # Which check question the user had seen when writing this: its id, NO_QUESTION_SEEN, or None if the
+    # channel cannot tell (then received_at decides). Only a reply to the pending question may be graded.
+    reply_to: str | None = None
+    received_at: datetime | None = None  # None: stamped when the core first sees the message
 
 
 @dataclass
@@ -30,6 +37,7 @@ class OutboundReply:
     text: str
     buttons: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
+    question_id: str | None = None  # set when this message shows a check question
 
 
 class TutorPort(Protocol):

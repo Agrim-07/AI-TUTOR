@@ -34,6 +34,7 @@ class ReplyKind(StrEnum):
     CHATTER = "chatter"
     QUESTION_BACK = "question_back"
     OFF_TOPIC = "off_topic"  # decided after the grader's opinion, never by rules alone
+    STALE = "stale"  # written before the pending question was shown: never graded
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ QUESTION_OPENERS = re.compile(
 # "Explain it again", "teach me that": about the pending check, not a new topic -> a request back.
 SELF_REFERENCE = re.compile(r"^(?:it|this|that|again|more|the (?:question|answer|gap))\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+")
+_PLURAL = re.compile(r"(?<=..)(sh|ch|x|ss|z)es$|(?<=[^su])s$")
 STOPWORDS = {
     "a", "an", "the", "and", "or", "but", "if", "then", "so", "of", "to", "in", "on", "at", "by", "for",
     "with", "from", "as", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "these",
@@ -108,6 +110,7 @@ def content_words(text: str) -> set[str]:
     for word in _WORD.findall(text.lower()):
         if word in STOPWORDS or len(word) < 3:
             continue
+        word = _PLURAL.sub(lambda m: m.group(1) or "", word)  # 'moves' -> 'move', 'crashes' -> 'crash'; 'process' stays
         words.add(word[:6])  # 'conflicts'/'conflicting' -> 'confli'; 'processes' -> 'proces'
     return words
 

@@ -89,3 +89,18 @@ partial one, and in three cases a wrong answer that sounds related. The set now 
   sometimes made the 3B model emit whitespace until the context was full, which stalled two eval
   runs for over 8 minutes.
 - `scripts/eval_grader.py` now counts a failed model call as a wrong answer and keeps going.
+
+## 20 Dec: replies, evidence and misconceptions
+
+- **Only a reply to the pending question is graded.** Each question carries an id. The web page and the
+  Telegram channel say which question a message replies to. Anything written earlier is refused, nothing
+  is recorded, and the question is shown again. One user's turns run one at a time.
+- **Evidence goes to the idea it shows.** Live case: "Register A will move to Register C" was credited to
+  "the instruction set defines how the microprocessor performs operations". Credit now moves to an
+  uncredited idea that shares at least 2 more content words with the quote. It is moved, never added.
+- **A misconception needs a word-for-word quote** from the same answer, sharing a content word with the
+  misconception it supports.
+- **Measured:** old and new rules on the same recorded llama3.2:3b outputs (default tier), two rounds:
+  16/25 and 17/25 under both. The rules fix the live cases; they do not make the grader more accurate.
+- **Still open:** with a single required idea, or a paraphrase that shares no words with any idea, a
+  quote that does not fit can still earn credit.

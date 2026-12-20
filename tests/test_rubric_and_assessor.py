@@ -4,7 +4,7 @@ import pytest
 
 from fakes import ScriptedLLM
 from tutor.assessment.assessor import Assessor
-from tutor.assessment.rubric import decide_verdict, evidence_in_answer, mastery_score, verify_judgements
+from tutor.assessment.rubric import decide_verdict, evidence_in_answer, mastery_score, place_evidence, verify_judgements
 from tutor.domain.models import CheckQuestion, ConceptRubric, IdeaJudgement, Verdict
 from tutor.llm.json_utils import ModelOutputError, extract_json_object
 from tutor.llm.router import ModelRouter
@@ -146,3 +146,54 @@ async def test_a_stated_misconception_is_kept(router):
     llm = ScriptedLLM([json.dumps(first)])
     result = await Assessor(llm, router).grade(QUESTION, answer)
     assert result.verdict is Verdict.MISUNDERSTOOD and result.misconception == "stack is FIFO"
+
+
+# ---------------------------------------------------------------- evidence must show the idea it is credited to
+
+MOV_IDEAS = (
+    "The instruction set defines how the microprocessor performs operations",
+    "The `MOV` instruction moves data from one register to another",
+    "Using the wrong register in the `MOV` instruction can result in incorrect data transfer",
+)
+MOV_ANSWER = "The instruction written and Register a will move to Register C instead of Register B"
+
+
+async def test_mov_evidence_is_credited_to_the_idea_it_shows(router):
+    """Live case, 20 Dec: the register quote was credited to 'the instruction set defines...'."""
+    question = CheckQuestion("q", "short", "What if you used MOV to C instead of B?", ConceptRubric(MOV_IDEAS, ()))
+    output = {
+        "ideas": [
+            {"idea": MOV_IDEAS[0], "present": True, "evidence": MOV_ANSWER},
+            {"idea": MOV_IDEAS[1], "present": False, "evidence": None},
+            {"idea": MOV_IDEAS[2], "present": False, "evidence": None},
+        ]
+    }
+    result = await Assessor(ScriptedLLM([json.dumps(output)]), router).grade(question, MOV_ANSWER)
+    assert [j.present for j in result.judgements] == [False, True, False]  # moved, not added
+    assert result.judgements[1].evidence == MOV_ANSWER and result.verdict is Verdict.PARTLY
+
+
+def test_paraphrased_evidence_stays_where_the_model_put_it():
+    judgements = [
+        IdeaJudgement("the least recently used page is evicted", True, "the one nobody touched gets kicked out"),
+        IdeaJudgement("a page fault loads the page from disk", False),
+    ]
+    assert place_evidence(judgements) == judgements
+
+
+async def test_misconception_must_be_quoted_from_this_answer_and_be_about_it(router):
+    """Live case, 20 Dec: a rubric misconception was 'found' in an answer that never mentions it."""
+    ideas = ("The device would not function", "No calculations could be performed")
+    wrong = "The device would still work but slower"
+    question = CheckQuestion("q", "short", "What if it could not process instructions?", ConceptRubric(ideas, (wrong,)))
+    answer = "they process small amounts of data, and that becomes large when trillions of operations happen"
+
+    async def named(quote, text=answer):
+        output = {"ideas": [], "misconception": wrong, "misconception_evidence": quote}
+        return (await Assessor(ScriptedLLM([json.dumps(output)]), router).grade(question, text)).misconception
+
+    assert await named("small amounts of data") is None  # real words, but not about the misconception
+    assert await named("the device would be slower") is None  # not in the answer
+    assert await named("large amounts of small data") is None  # the right words, never said in this order
+    stated = "I think the device would still work, only slower."
+    assert await named("<student>the device would still work</student>", stated) == wrong  # tags copied by the model

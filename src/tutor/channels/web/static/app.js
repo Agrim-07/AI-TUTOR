@@ -44,7 +44,11 @@ function addBubble(role, text) {
   return div;
 }
 
-function addButtons(bubble, labels) {
+// The check question the user can see. Every message says which question it replies to, so the tutor
+// never grades text that was written before a question appeared.
+let questionOnScreen = "";
+
+function addButtons(bubble, labels, questionId) {
   if (!labels || labels.length === 0) return;
   const row = document.createElement("div");
   row.className = "buttons";
@@ -52,7 +56,7 @@ function addButtons(bubble, labels) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
-    b.addEventListener("click", () => send(label));
+    b.addEventListener("click", () => send(label, questionId));
     row.appendChild(b);
   }
   bubble.appendChild(row);
@@ -69,7 +73,8 @@ function handleEvent(event, ctx) {
     ctx.streaming.textContent += event.text;
   } else if (event.type === "reply") {
     if (ctx.streaming) { ctx.streaming.classList.remove("streaming"); ctx.streaming = null; }
-    addButtons(addBubble("tutor", event.text), event.buttons);
+    if (event.question_id) questionOnScreen = event.question_id;
+    addButtons(addBubble("tutor", event.text), event.buttons, event.question_id);
   } else if (event.type === "done" && ctx.streaming) {
     ctx.streaming.classList.remove("streaming");
   }
@@ -114,12 +119,12 @@ async function post(url, init, waitingText) {
   }
 }
 
-function send(text) {
+function send(text, questionId) {
   if (text) addBubble("me", text);
   return post("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...identityHeaders() },
-    body: JSON.stringify({ message: text }),
+    body: JSON.stringify({ message: text, reply_to: questionId || questionOnScreen }),
   }, text ? "Thinking… (local model; a reply can take a few minutes on a CPU)" : null);
 }
 

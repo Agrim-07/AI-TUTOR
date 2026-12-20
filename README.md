@@ -181,8 +181,8 @@ flowchart LR
   label all of this.
 - **Not tested against the real services:**
   - Bedrock: mock-tested only (access pending).
-  - Telegram: connects and answers with a real token (20 Dec); lessons and uploads over Telegram are
-    mock-tested only.
+  - Telegram: connects and answers with a real token, including lessons and uploads (20 Dec). The fix for
+    queued messages is checked live on the web, and on Telegram with fakes only.
   - The EC2 deploy kit: written and syntax-checked, not yet run on a real instance.
 - **Not built:**
   - the MCP server (FastMCP);

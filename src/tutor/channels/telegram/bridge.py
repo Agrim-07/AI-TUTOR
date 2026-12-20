@@ -7,8 +7,9 @@ The adapter (bot.py) only moves these messages over the wire.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
-from tutor.channels.base import InboundMessage, OutboundReply, TutorPort
+from tutor.channels.base import NO_QUESTION_SEEN, InboundMessage, OutboundReply, TutorPort
 from tutor.core.export_service import ExportedFile, ExportKind
 
 TELEGRAM_TEXT_LIMIT = 4096
@@ -33,6 +34,43 @@ class ChatMessage:
 
     text: str
     buttons: list[str] = field(default_factory=list)
+    question_id: str | None = None  # set on the message that shows a check question
+
+
+class ChatLog:
+    """What was said in which order, per chat, to tell a reply from a message that merely arrived later.
+
+    Telegram numbers the messages of a chat in order. While the tutor works on one message, the next ones
+    queue up and are handled right after the new question is sent, although the learner wrote them before
+    seeing it. Comparing message numbers shows that; clocks (Telegram's and ours) could not be trusted to.
+    """
+
+    def __init__(self, keep: int = 200) -> None:
+        self._keep = keep
+        self._questions: dict[int, list[tuple[int, str]]] = {}
+        self._handled: dict[int, list[int]] = {}
+
+    def question_shown(self, chat_id: int, message_id: int, question_id: str) -> None:
+        """Remember that the bot's message ``message_id`` shows this question."""
+        shown = self._questions.setdefault(chat_id, [])
+        shown.append((message_id, question_id))
+        del shown[: -self._keep]
+
+    def replies_to(self, chat_id: int, message_id: int) -> str | None:
+        """The newest question above this message; NO_QUESTION_SEEN if all came later; None if unknown."""
+        shown = self._questions.get(chat_id)
+        if not shown:
+            return None  # nothing asked since this process started
+        return next((qid for shown_id, qid in reversed(shown) if shown_id < message_id), NO_QUESTION_SEEN)
+
+    def first_time(self, chat_id: int, message_id: int) -> bool:
+        """False if this message was already handled (a replayed or duplicated update)."""
+        handled = self._handled.setdefault(chat_id, [])
+        if message_id in handled:
+            return False
+        handled.append(message_id)
+        del handled[: -self._keep]
+        return True
 
 
 def user_id_for(telegram_user_id: int) -> str:
@@ -78,7 +116,7 @@ async def collect(parts_stream) -> list[ChatMessage]:
             flush()
             pieces = split_text(part.text) or [""]
             messages.extend(ChatMessage(piece) for piece in pieces[:-1])
-            messages.append(ChatMessage(pieces[-1], list(part.buttons)))
+            messages.append(ChatMessage(pieces[-1], list(part.buttons), part.question_id))
         else:
             buffer.append(part)
     flush()
@@ -106,9 +144,12 @@ class TelegramBridge:
         """The effective upload limit in MB, for messages to the user."""
         return self._max_upload // (1024 * 1024)
 
-    async def on_text(self, telegram_user_id: int, text: str) -> list[ChatMessage]:
-        """A chat message (or /start with empty text) goes to the tutor as is."""
-        return await collect(self._tutor.handle(InboundMessage(user_id_for(telegram_user_id), text)))
+    async def on_text(
+        self, telegram_user_id: int, text: str, *, reply_to: str | None = None, sent_at: datetime | None = None
+    ) -> list[ChatMessage]:
+        """A chat message (or /start with empty text) goes to the tutor with the question it replies to."""
+        inbound = InboundMessage(user_id_for(telegram_user_id), text, reply_to=reply_to, received_at=sent_at)
+        return await collect(self._tutor.handle(inbound))
 
     async def on_file(self, telegram_user_id: int, filename: str, data: bytes) -> list[ChatMessage]:
         """An uploaded document or photo goes through the same ingest path as the web upload."""

@@ -16,8 +16,8 @@ from tutor.analysis.deep_analysis import topic_key
 from tutor.assessment import memory
 from tutor.assessment.assessor import Assessor
 from tutor.assessment.reply_intent import ReplyIntent, ReplyKind, classify_reply, looks_unrelated
-from tutor.assessment.rubric import mastery_score
-from tutor.channels.base import OutboundReply
+from tutor.assessment.rubric import decide_verdict, mastery_score, quoted_verbatim
+from tutor.channels.base import InboundMessage, OutboundReply
 from tutor.core import concept_matcher
 from tutor.core.jobs import JobRunner
 from tutor.core.plan_service import PlanService
@@ -96,6 +96,10 @@ PENDING_LEADS = {
         "That doesn't look like an answer to the check question, so I haven't counted it. "
         "Answer in your own words, tap 'I don't know', or 'skip' to move on."
     ),
+    ReplyKind.STALE: (
+        "You sent that before you could see this question, so I haven't graded it or counted it. "
+        "Please reply to the question below."
+    ),
 }
 NEW_SCORE_WEIGHT = 0.6
 EXTRA_UNIT = "Learner requests"
@@ -151,17 +155,24 @@ class TeachingHandler:
                 f"We were on '{state['title']}' in {ref.subject_code}. "
                 f"Your check question: {state['question']['prompt']}",
                 buttons=CHECK_BUTTONS,
+                question_id=state["question"]["question_id"],
             )
         return OutboundReply(f"Studying {ref.subject_code}. Type a topic, or 'next' for the next planned topic.")
 
     async def handle(
-        self, ref: SubjectRef, profile: UserProfile, state: dict[str, Any], text: str, today: date
+        self, ref: SubjectRef, profile: UserProfile, state: dict[str, Any], message: InboundMessage, today: date
     ) -> AsyncIterator[str | OutboundReply]:
-        """Route one message by the subject's phase."""
+        """Route one message by the subject's phase. Only a reply to the pending question is graded."""
+        text = message.text.strip()
         phase = state.get("phase", PHASE_CHOOSE_TOPIC)
         if phase == PHASE_AWAIT_ANSWER:
             intent = classify_reply(text)
-            if intent.kind is ReplyKind.MOVE_ON:
+            acts_on_check = intent.kind is ReplyKind.ANSWER or (
+                intent.kind is ReplyKind.MOVE_ON and intent.topic is None  # a bare "next" may be a double tap
+            )
+            if acts_on_check and not answers_pending_question(state, message):
+                yield self._still_pending(ref, state, ReplyKind.STALE, text)
+            elif intent.kind is ReplyKind.MOVE_ON:
                 async for part in self._move_on(ref, profile, state, intent, today):
                     yield part
             elif intent.kind is ReplyKind.ANSWER:
@@ -298,10 +309,13 @@ class TeachingHandler:
             chunk=chunk,
             question=asdict(question),
             asked=[*asked, question.prompt],
+            asked_at=self._clock().isoformat(),
             verify=verify,
         )
         yield OutboundReply(
-            f"{intro}{question.prompt}\n(Answer in your own words; any wording is fine.)", buttons=CHECK_BUTTONS
+            f"{intro}{question.prompt}\n(Answer in your own words; any wording is fine.)",
+            buttons=CHECK_BUTTONS,
+            question_id=question.question_id,
         )
 
     def _asked(self, ref: SubjectRef, state: dict[str, Any]) -> list[str]:
@@ -323,7 +337,11 @@ class TeachingHandler:
         """Not an answer: say so, nothing is recorded, and the same check stays open."""
         self._trace(ref, "intent", kind.value, {"concept_id": state.get("concept_id"), "chars": len(text)})
         prompt = state["question"]["prompt"]
-        return OutboundReply(f"{PENDING_LEADS[kind]}\n\nCheck question: {prompt}", buttons=PENDING_BUTTONS)
+        return OutboundReply(
+            f"{PENDING_LEADS[kind]}\n\nCheck question: {prompt}",
+            buttons=PENDING_BUTTONS,
+            question_id=state["question"]["question_id"],
+        )
 
     async def _check_answer(
         self, ref: SubjectRef, state: dict[str, Any], answer: str
@@ -350,6 +368,10 @@ class TeachingHandler:
         if not result.attempted and looks_unrelated(answer, *context):  # both must agree: see reply_intent
             yield self._still_pending(ref, state, ReplyKind.OFF_TOPIC, answer)
             return
+        if result.misconception and not quoted_verbatim(result.misconception_evidence, answer):
+            # Last line of defence: a stored misconception must quote THIS answer to THIS question.
+            logger.error("dropped a misconception whose quote is not in the graded answer")
+            result = decide_verdict(result.judgements, None)
         feedback = format_feedback(result)
         self._record_grade(ref, concept_id, question, answer, result, feedback)
         verified = state.get("verify")
@@ -381,7 +403,7 @@ class TeachingHandler:
         feedback: str,
     ) -> None:
         """Store the attempt, update mastery and memory layer, and keep misconception records (P01)."""
-        self._trace(ref, "assessor", "grade", grade_trace(result))
+        self._trace(ref, "assessor", "grade", {"question_id": question.question_id, **grade_trace(result)})
         reasoning_ok = result.misconception is None  # a right conclusion reached through an error is not understanding
         self._record_attempt(ref, concept_id, question, answer, result, reasoning_ok)
         now = self._clock()
@@ -455,6 +477,21 @@ class TeachingHandler:
         self._traces.append(ref.user_id, agent, step, payload, subject_code=ref.subject_code)
 
 
+def answers_pending_question(state: dict[str, Any], message: InboundMessage) -> bool:
+    """True only if the message was written after the learner was shown the pending question.
+
+    The channel's reply_to (which question was on screen) decides. Without it, e.g. just after a bot
+    restart, the message must have arrived after the question was asked. Telegram times have whole
+    seconds, so the question's time is rounded down. A question saved by an older version has no time.
+    """
+    if message.reply_to is not None:
+        return message.reply_to == state["question"]["question_id"]
+    asked_at = state.get("asked_at")
+    if asked_at is None or message.received_at is None:
+        return True
+    return message.received_at >= datetime.fromisoformat(asked_at).replace(microsecond=0)
+
+
 def format_feedback(result: GradeResult) -> str:
     """Human-readable verdict with quoted evidence and missing ideas."""
     lines = [f"Verdict: {result.verdict.value}."]
@@ -487,4 +524,5 @@ def grade_trace(result: GradeResult) -> dict[str, Any]:
         "verdict": result.verdict.value,
         "ideas": [{"idea": j.idea, "present": j.present, "evidence": j.evidence} for j in result.judgements],
         "misconception": result.misconception,
+        "misconception_evidence": result.misconception_evidence,
     }
