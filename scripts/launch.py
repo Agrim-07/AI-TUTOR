@@ -109,9 +109,24 @@ def ensure_models(needed: list[str], pulled: set[str], pull: bool) -> None:
 
 
 def start(args: argparse.Namespace) -> None:
+    """Claim the PID file first, so two run.bat started together cannot both launch a bot and a web app."""
+    PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with PID_FILE.open("x", encoding="utf-8") as claim:
+            claim.write("{}")
+    except FileExistsError:
+        raise SystemExit(
+            "The tutor seems to be running already (data/run_pids.json exists). Run stop.bat first."
+        ) from None
+    try:
+        _launch(args)
+    finally:
+        if PID_FILE.exists() and PID_FILE.read_text(encoding="utf-8") == "{}":
+            PID_FILE.unlink()  # a check failed before anything was started
+
+
+def _launch(args: argparse.Namespace) -> None:
     """Checks, optional demo database, then the web app and (if configured) the bot."""
-    if PID_FILE.exists():
-        raise SystemExit("The tutor seems to be running already (data/run_pids.json exists). Run stop.bat first.")
     ensure_env_file()
     env = dict(os.environ)
     if args.demo:
@@ -129,10 +144,11 @@ def start(args: argparse.Namespace) -> None:
     if needed:
         ensure_models(needed, ensure_ollama(settings.ollama_host), args.pull)
     pids = {"web": subprocess.Popen([PYTHON, "-m", "tutor.app"], env=env, creationflags=NEW_WINDOW).pid}
+    bot, bot_log = None, settings.data_dir / "logs" / "telegram.log"
+    log_offset = bot_log.stat().st_size if bot_log.exists() else 0
     if settings.telegram_bot_token is not None and not args.no_bot:
         bot = subprocess.Popen([PYTHON, "-m", "tutor.channels.telegram"], env=env, creationflags=NEW_WINDOW)
         pids["telegram"] = bot.pid
-    PID_FILE.parent.mkdir(parents=True, exist_ok=True)
     PID_FILE.write_text(json.dumps(pids), encoding="utf-8")
     url = f"http://{settings.web_host}:{settings.web_port}/"
     for _ in range(90):
@@ -143,10 +159,26 @@ def start(args: argparse.Namespace) -> None:
             time.sleep(1)
     else:
         print("The web app has not answered yet; check its window for errors.")
-    print(f"Web app: {url}" + ("  |  Telegram bot: running" if "telegram" in pids else "  |  Telegram bot: off"))
+    bot_status = wait_for_bot(bot, bot_log, log_offset) if bot else "off"
+    print(f"Web app: {url}  |  Telegram bot: {bot_status}")
     print("Stop everything with stop.bat")
     if not args.no_browser:
         webbrowser.open(url)
+
+
+def wait_for_bot(bot: subprocess.Popen[bytes], log_file: Path, offset: int, seconds: int = 30) -> str:
+    """What the bot really did: polling, stopped, or still connecting (read from its log)."""
+    for _ in range(seconds):
+        log = b""
+        if log_file.exists():
+            data = log_file.read_bytes()
+            log = data[offset:] if len(data) >= offset else data  # a smaller file was rotated
+        if bot.poll() is not None:
+            return f"NOT RUNNING (it stopped; see {log_file})"
+        if b"telegram bot polling as" in log:
+            return "running"
+        time.sleep(1)
+    return f"still connecting (see {log_file})"
 
 
 def stop() -> None:

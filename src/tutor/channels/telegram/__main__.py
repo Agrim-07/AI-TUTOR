@@ -6,6 +6,7 @@ lists in RestartPreventExitStatus, so a bot without a token stays stopped instea
 
 import asyncio
 import contextlib
+import logging
 import sys
 
 from tutor.app import run_telegram
@@ -24,3 +25,6 @@ if __name__ == "__main__":
     except ValueError as exc:  # e.g. TELEGRAM_ALLOWED_USER_IDS is not a list of numbers
         print(f"Configuration error: {exc}", file=sys.stderr)
         sys.exit(EX_CONFIG)
+    except Exception:  # through the redacting log formatter: a raw traceback could show the token
+        logging.getLogger("tutor.channels.telegram").exception("the Telegram bot stopped unexpectedly")
+        sys.exit(1)

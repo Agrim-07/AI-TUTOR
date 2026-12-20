@@ -297,11 +297,13 @@ def main() -> None:
 
 async def run_telegram(stop: asyncio.Event | None = None) -> None:
     """Run the Telegram bot until ``stop`` is set (or the process is interrupted)."""
+    from telegram.error import InvalidToken
+
     from tutor.channels.telegram.bot import TelegramAdapter
     from tutor.channels.telegram.bridge import TelegramBridge, parse_allowlist
 
     settings = get_settings()
-    configure_logging(settings.log_level)
+    configure_logging(settings.log_level, settings.data_dir / "logs" / "telegram.log")
     if settings.telegram_bot_token is None:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set in .env; the Telegram bot is optional.")
     allowed = parse_allowlist(settings.telegram_allowed_user_ids)
@@ -315,12 +317,21 @@ async def run_telegram(stop: asyncio.Event | None = None) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):  # systemd stops services with SIGTERM
         with contextlib.suppress(NotImplementedError, AttributeError):  # Windows: Ctrl+C still works
             loop.add_signal_handler(sig, stop.set)
-    await adapter.start()
-    warm = asyncio.create_task(runtime.warm_up())
+    starting, stopping = asyncio.create_task(adapter.start()), asyncio.create_task(stop.wait())
+    warm: asyncio.Task[None] | None = None
     try:
-        await stop.wait()
+        await asyncio.wait({starting, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        if starting.done():
+            starting.result()  # raises if startup failed
+            warm = asyncio.create_task(runtime.warm_up())
+            await stopping
+    except InvalidToken:  # its message contains the token: never show or chain it
+        logger.error("Telegram rejected TELEGRAM_BOT_TOKEN")
+        raise SystemExit("Telegram rejected TELEGRAM_BOT_TOKEN; copy it again from @BotFather into .env.") from None
     finally:
-        warm.cancel()
+        for task in (starting, stopping, warm):
+            if task is not None:
+                task.cancel()
         await adapter.stop()
 
 

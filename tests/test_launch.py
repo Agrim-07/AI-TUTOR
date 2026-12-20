@@ -50,3 +50,31 @@ def test_start_refuses_when_already_running(monkeypatch, tmp_path):
     monkeypatch.setattr(launch, "PID_FILE", pid_file)
     with pytest.raises(SystemExit, match=r"stop\.bat"):
         launch.start(launch.argparse.Namespace(demo=False, tier=None, pull=False, no_bot=False, no_browser=True))
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "new_log", "expected"),
+    [(None, "telegram bot polling as @x", "running"), (1, "boom", "NOT RUNNING"), (None, "", "still connecting")],
+)
+def test_bot_status_is_what_the_bot_really_did(monkeypatch, tmp_path, exit_code, new_log, expected):
+    monkeypatch.setattr(launch.time, "sleep", lambda _: None)
+    old = "telegram bot polling as @x (an earlier run)\n"
+    log_file = tmp_path / "telegram.log"
+    log_file.write_text(old + new_log, encoding="utf-8", newline="")
+    bot = type("Bot", (), {"poll": lambda self: exit_code})()
+    assert launch.wait_for_bot(bot, log_file, len(old)).startswith(expected)
+
+
+def test_start_claims_the_pid_file_before_launching_and_releases_it_on_failure(monkeypatch, tmp_path):
+    pid_file = tmp_path / "data" / "run_pids.json"
+    monkeypatch.setattr(launch, "PID_FILE", pid_file)
+
+    def failing_launch(args):
+        with pytest.raises(SystemExit, match="already"):  # a second run.bat at the same moment
+            launch.start(args)
+        raise SystemExit("Ollama is not running")
+
+    monkeypatch.setattr(launch, "_launch", failing_launch)
+    with pytest.raises(SystemExit, match="Ollama"):
+        launch.start(None)
+    assert not pid_file.exists()

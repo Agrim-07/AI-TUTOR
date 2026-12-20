@@ -63,7 +63,9 @@ needs no Ollama, AWS or Telegram.
 
 **Telegram:** put a token from @BotFather in `.env` as `TELEGRAM_BOT_TOKEN`. Optionally restrict it
 with `TELEGRAM_ALLOWED_USER_IDS`; send the bot `/whoami` to see your id. `run.bat` then also starts the
-bot in its own window. Telegram messages pass through Telegram's servers (see
+bot in its own window and reports whether it connected. To start only the bot:
+`.\.venv\Scripts\python.exe -m tutor.channels.telegram`. Its log (tokens redacted) is
+`data\logs\telegram.log`. Run one bot per token. Telegram messages pass through Telegram's servers (see
 [docs/PRIVACY.md](docs/PRIVACY.md)).
 
 ## Model tiers (`MODEL_TIER` in `.env`)
@@ -179,7 +181,8 @@ flowchart LR
   label all of this.
 - **Not tested against the real services:**
   - Bedrock: mock-tested only (access pending).
-  - Telegram: mock-tested only (no real bot token used yet).
+  - Telegram: connects and answers with a real token (20 Dec); lessons and uploads over Telegram are
+    mock-tested only.
   - The EC2 deploy kit: written and syntax-checked, not yet run on a real instance.
 - **Not built:**
   - the MCP server (FastMCP);

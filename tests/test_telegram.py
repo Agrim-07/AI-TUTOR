@@ -2,10 +2,12 @@
 
 import json
 import logging
+import traceback
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from telegram.error import Conflict, InvalidToken, NetworkError, TimedOut
 
 from fakes import RecordingJobRunner, ScriptedLLM
 from tutor.app import build_tutor, run_telegram
@@ -19,6 +21,7 @@ from tutor.channels.telegram.bridge import (
     split_text,
     user_id_for,
 )
+from tutor.config.settings import Settings
 from tutor.core.export_service import ExportedFile, ExportKind
 from tutor.logging_setup import JsonFormatter, redact
 
@@ -169,14 +172,65 @@ async def test_onboarding_runs_through_the_real_tutor_core(settings):
     assert tutor.subject_view("tg_42") is not None  # the same core and database as the web app
 
 
-async def test_bot_refuses_to_start_without_a_token(monkeypatch):
-    from tutor.config import settings as settings_module
+@pytest.fixture
+def bot_settings(monkeypatch, tmp_path):
+    """Make run_telegram() use a temporary data folder and the given token; restore logging afterwards."""
+    root = logging.getLogger()
+    before, level = root.handlers[:], root.level
 
-    monkeypatch.setattr(
-        "tutor.app.get_settings", lambda: settings_module.Settings(_env_file=None, telegram_bot_token="")
-    )
+    def use(token):
+        settings = Settings(_env_file=None, telegram_bot_token=token, data_dir=tmp_path, sqlite_path=tmp_path / "t.db")
+        monkeypatch.setattr("tutor.app.get_settings", lambda: settings)
+        return tmp_path / "logs" / "telegram.log"
+
+    yield use
+    for handler in root.handlers:
+        if handler not in before:
+            handler.close()
+    root.handlers = before
+    root.setLevel(level)
+
+
+async def test_bot_refuses_to_start_without_a_token(bot_settings):
+    bot_settings("")
     with pytest.raises(SystemExit, match="TELEGRAM_BOT_TOKEN"):
         await run_telegram()
+
+
+async def test_a_rejected_token_is_explained_without_showing_it(bot_settings, monkeypatch, capsys):
+    log_file = bot_settings(TOKEN)
+    rejected = InvalidToken(f"The token `{TOKEN}` was rejected by the server.")  # the library's real wording
+    monkeypatch.setattr(TelegramAdapter, "start", AsyncMock(side_effect=rejected))
+    with pytest.raises(SystemExit, match="BotFather") as info:
+        await run_telegram()
+    shown = "".join(traceback.format_exception(info.value)) + capsys.readouterr().err
+    logged = log_file.read_text(encoding="utf-8")
+    assert "Telegram rejected TELEGRAM_BOT_TOKEN" in logged
+    assert TOKEN not in shown + logged
+
+
+async def test_startup_retries_network_errors_and_keeps_only_the_newest_waiting_message(monkeypatch):
+    adapter = adapter_for(FakeTutor())
+    updater = SimpleNamespace(start_polling=AsyncMock())
+    adapter._app = SimpleNamespace(
+        initialize=AsyncMock(side_effect=[TimedOut(), NetworkError("down"), None]),
+        start=AsyncMock(),
+        updater=updater,
+        bot=SimpleNamespace(username="test_bot", get_updates=AsyncMock(side_effect=Conflict("other poller"))),
+    )
+    sleep = AsyncMock()
+    monkeypatch.setattr("tutor.channels.telegram.bot.asyncio.sleep", sleep)
+    await adapter.start()
+    assert adapter._app.initialize.await_count == 3 and sleep.await_count == 2
+    adapter._app.bot.get_updates.assert_awaited_once_with(offset=-1, timeout=0)
+    options = updater.start_polling.await_args.kwargs
+    assert options["bootstrap_retries"] == -1
+    assert not options.get("drop_pending_updates")  # the newest /start sent while off is answered
+
+
+def test_a_second_bot_on_the_same_token_is_named_in_the_log(caplog):
+    TelegramAdapter._on_polling_error(Conflict("terminated by other getUpdates request"))
+    assert "another process is polling" in caplog.text
 
 
 # ---------------------------------------------------------------- secrets in logs
@@ -189,3 +243,4 @@ def test_bot_token_and_keys_are_redacted_from_log_lines():
     assert redact("Authorization: Bearer abc.def-ghi_jkl") == "Authorization: Bearer <redacted>"
     record = logging.LogRecord("httpx", logging.INFO, __file__, 1, "POST %s", (f"/bot{TOKEN}/x",), None)
     assert TOKEN not in JsonFormatter().format(record)
+    assert redact(f"The token `{TOKEN}` was rejected") == "The token `<redacted>` was rejected"

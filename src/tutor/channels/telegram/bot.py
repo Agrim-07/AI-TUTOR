@@ -1,7 +1,7 @@
 """TelegramAdapter: the Telegram transport (python-telegram-bot 22, long polling).
 
-Long polling needs no public URL, so the bot works from this laptop. It runs inside the web app's
-process (started and stopped by its lifespan) and shares the same tutor core and database.
+Long polling needs no public URL, so the bot works from this laptop. It runs as its own process
+(``python -m tutor.channels.telegram``) and shares the tutor core's code and database with the web app.
 
 Security and privacy:
 - The token comes only from TELEGRAM_BOT_TOKEN in .env (SecretStr); it is never logged, and the log
@@ -14,17 +14,21 @@ Security and privacy:
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from typing import Any
 
 from telegram import InputFile, KeyboardButton, ReplyKeyboardMarkup, Update
 from telegram.constants import ChatAction
+from telegram.error import Conflict, NetworkError, TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 from tutor.channels.base import ChannelAdapter, TutorPort
 from tutor.channels.telegram.bridge import EXPORT_COMMANDS, HELP_TEXT, ChatMessage, TelegramBridge
 
 logger = logging.getLogger(__name__)
+MAX_RETRY_SECONDS = 30.0
 NOT_ALLOWED = "Sorry, this tutor bot is private. Ask its owner to add your Telegram user id: {user_id}"
 
 
@@ -44,10 +48,27 @@ class TelegramAdapter(ChannelAdapter):
         self._app.add_error_handler(self._on_error)
 
     async def start(self) -> None:
-        """Connect and start long polling (returns once polling runs in the background)."""
-        await self._app.initialize()
+        """Connect and start long polling (returns once polling runs in the background).
+
+        Network errors are retried for as long as it takes, so a slow connection at startup cannot kill
+        the bot. A rejected token raises InvalidToken. Of the messages sent while the bot was off, only the newest
+        is answered: ten impatient /start taps should not produce ten greetings.
+        """
+        delay = 2.0
+        while True:
+            try:
+                await self._app.initialize()
+                with contextlib.suppress(Conflict):  # another poller: reported by _on_polling_error below
+                    await self._app.bot.get_updates(offset=-1, timeout=0)  # forgets all but the newest
+                break
+            except NetworkError as exc:
+                logger.warning("cannot reach Telegram (%s); retrying in %.0f s", type(exc).__name__, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, MAX_RETRY_SECONDS)
         await self._app.start()
-        await self._app.updater.start_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+        await self._app.updater.start_polling(
+            allowed_updates=Update.ALL_TYPES, bootstrap_retries=-1, error_callback=self._on_polling_error
+        )
         logger.info("telegram bot polling as @%s", self._app.bot.username)
 
     async def stop(self) -> None:
@@ -101,6 +122,14 @@ class TelegramAdapter(ChannelAdapter):
             await update.effective_message.reply_text("Nothing to export yet for this subject.")
             return
         await update.effective_message.reply_document(InputFile(exported.data, filename=exported.filename))
+
+    @staticmethod
+    def _on_polling_error(exc: TelegramError) -> None:
+        # python-telegram-bot keeps retrying by itself; say what to do when a retry cannot help.
+        if isinstance(exc, Conflict):
+            logger.error("another process is polling with this bot token; stop it (only one bot may run per token)")
+        else:
+            logger.warning("telegram polling error: %s; retrying", type(exc).__name__)
 
     async def _on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         # Log the type only: error text may echo user content.
