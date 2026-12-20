@@ -23,9 +23,10 @@ Why 16 GiB: the writer (qwen2.5:7b, 5.0 GiB), assessor (llama3.2:3b, 2.7 GiB) an
 6144-token context. The app, OCR and the OS need the rest. 32 GiB leaves comfortable headroom. That is also why the server
 `.env` sets `OLLAMA_ONE_CHAT_MODEL=false`: the model-swap gate is only needed on a 4 GB laptop GPU.
 
-Speed: this is CPU inference with a 7B writer, so expect a turn to take **minutes**, not seconds. For
-scale, a laptop CPU-only run gave 4.3 tokens/s for qwen2.5:7b and 9.2 for llama3.2:3b; EC2 has not been
-measured. Run the smoke test (step 4) before you rely on a number. `--tier small` is faster.
+Speed: this is CPU inference with a 7B writer, so expect about a minute or more per lesson. One smoke
+test on a `c6i.2xlarge` (20 Dec 2026, default tier, models loaded, nothing else running) took 76 s for a
+100-word lesson with its question, and 18 s to grade the answer. It will be slower while deep analysis
+runs. Run the smoke test (step 4) on your own instance. `--tier small` is faster.
 
 After a syllabus is loaded, its analysis runs in the background on the same CPU. Wait until the side
 panel shows `Deep analysis: done` before the first lesson.

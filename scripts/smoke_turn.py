@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 import tempfile
 import time
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from tutor.app import build_router, build_tutor
 from tutor.channels.base import InboundMessage, OutboundReply
-from tutor.config.settings import ModelTier, Settings
+from tutor.config.settings import PROJECT_ROOT, ModelTier, Settings
 from tutor.llm.router import Job
 
 ONBOARDING = ["", "yes", "1", "B.Tech CSE sem 5", "TCS 514", "in 20 days", "8+ CGPA", "90", "some basics", "sample"]
@@ -72,6 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--answer", default=GOOD_ANSWER, help="the student's answer to grade")
     parser.add_argument("--timeout", type=float, default=300.0, help="seconds allowed per step")
     args = parser.parse_args(argv)
+    # Run from the project folder, as the services do: Strands looks in the current folder for tools, which
+    # fails when it is a home folder the service user may not read.
+    os.chdir(PROJECT_ROOT)
     with tempfile.TemporaryDirectory(prefix="tutor-smoke-") as tmp:
         overrides: dict[str, object] = {"sqlite_path": Path(tmp) / "smoke.db", "data_dir": Path(tmp)}
         if args.tier:

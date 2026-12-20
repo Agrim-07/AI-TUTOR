@@ -85,3 +85,20 @@ def test_setup_script_parses_under_bash():
 def test_shell_and_unit_files_are_checked_out_with_lf():
     attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
     assert "eol=lf" in attributes  # git archive writes LF for deploy/, so bash and systemd can read it
+
+
+def test_smoke_test_runs_from_the_project_folder(tmp_path, monkeypatch):
+    """Live on EC2: started from /home/ubuntu, Strands could not read the folder and the test crashed."""
+    spec = importlib.util.spec_from_file_location("smoke_turn", ROOT / "scripts" / "smoke_turn.py")
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    seen = []
+
+    async def fake_run(settings, answer, timeout):
+        seen.append(Path.cwd())
+        return 0
+
+    monkeypatch.setattr(smoke, "run", fake_run)
+    monkeypatch.chdir(tmp_path)
+    assert smoke.main([]) == 0
+    assert seen == [ROOT]
