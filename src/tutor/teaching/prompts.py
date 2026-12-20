@@ -68,6 +68,20 @@ def grader_prompt(question: str, required_ideas: list[str], misconceptions: list
     )
 
 
+IDEA_SYSTEM = (
+    "You check ONE idea against a student's answer. Decide whether the answer shows THIS idea in any wording: "
+    "synonyms, paraphrases, analogies, examples and everyday words all count. It does not count if the answer "
+    "is only about the same topic, shows a different idea, or contradicts this one. If it is shown, copy the "
+    "exact words of the answer that show it as 'evidence'. "
+    'Reply with JSON only: {"evidence": "exact words or null", "present": true or false}. ' + UNTRUSTED_NOTE
+)
+
+
+def idea_prompt(question: str, answer: str, idea: str) -> str:
+    """Ask the Assessor whether the answer shows one idea, without seeing the other ideas."""
+    return f"Question: {question}\nStudent answer: <student>{answer}</student>\nIdea: {idea}"
+
+
 def gap_prompt(topic: str, profile_summary: str, chunk_text: str, missing_ideas: list[str]) -> str:
     """Ask the Writer to re-teach ONLY what the learner missed (P03), in a fresh way."""
     gaps = "\n".join(f"- {idea}" for idea in missing_ideas)

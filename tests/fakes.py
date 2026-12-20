@@ -5,20 +5,29 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 
 from tutor.llm.base import ChatMessage, LLMProvider
+from tutor.teaching.prompts import IDEA_SYSTEM
 
 
 class ScriptedLLM(LLMProvider):
-    """Returns queued responses in order and records every call."""
+    """Returns queued responses in order and records every call.
+
+    The grader's one-idea calls are answered from ``idea_checks`` (idea text -> JSON); by default the idea is
+    not shown, so tests that are not about them need not script them.
+    """
 
     def __init__(self, completions: list[str] | None = None, stream_text: str = "") -> None:
         self.completions = list(completions or [])
         self.stream_text = stream_text
+        self.idea_checks: dict[str, str] = {}
         self.calls: list[tuple[str, str, list[ChatMessage]]] = []
 
     async def complete(
         self, model_id: str, messages: Sequence[ChatMessage], *, temperature: float = 0.2, json_mode: bool = False
     ) -> str:
         self.calls.append(("complete", model_id, list(messages)))
+        if messages[0].content == IDEA_SYSTEM:
+            idea = messages[-1].content.rpartition("\nIdea: ")[2]
+            return self.idea_checks.get(idea, '{"evidence": null, "present": false}')
         return self.completions.pop(0)
 
     async def stream(

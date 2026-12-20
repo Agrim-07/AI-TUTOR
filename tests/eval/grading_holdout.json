@@ -1,0 +1,146 @@
+[
+  {
+    "id": "dns-lookup",
+    "question": "What happens when you type a website name and the DNS server is down?",
+    "required_ideas": [
+      "DNS translates a website name into an IP address",
+      "without the address the browser cannot connect to the site"
+    ],
+    "misconceptions": [
+      "DNS stores the content of websites"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "The name can't be turned into the number the computer needs, so the browser has nowhere to connect and the page won't load."
+      },
+      {
+        "label": "partly understood",
+        "shows": [
+          1
+        ],
+        "text": "The browser would not be able to reach the site."
+      },
+      {
+        "label": "misunderstood",
+        "text": "The website's pages are saved in DNS, so you would see an old copy of the page."
+      }
+    ]
+  },
+  {
+    "id": "db-index",
+    "question": "Why does an index speed up a query but slow down inserts?",
+    "required_ideas": [
+      "an index lets the database find rows without scanning the whole table",
+      "every insert must also update the index"
+    ],
+    "misconceptions": [
+      "an index makes a copy of the whole table in memory"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "It's like the index at the back of a book: you jump straight to the page instead of reading everything, but each new entry also has to be written into that index."
+      },
+      {
+        "label": "partly understood",
+        "shows": [
+          0
+        ],
+        "text": "Because you can jump straight to the right row instead of reading all of them."
+      },
+      {
+        "label": "partly understood",
+        "shows": [
+          1
+        ],
+        "text": "Each time you add a row the index has to be changed as well."
+      }
+    ]
+  },
+  {
+    "id": "tcp-ack",
+    "question": "What would happen if TCP did not use acknowledgements?",
+    "required_ideas": [
+      "the sender would not know whether data arrived",
+      "lost packets would not be sent again"
+    ],
+    "misconceptions": [
+      "acknowledgements encrypt the data"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "You'd be talking without ever hearing 'got it', so you wouldn't notice that a piece went missing and would never repeat it."
+      },
+      {
+        "label": "partly understood",
+        "shows": [
+          0
+        ],
+        "text": "The sender has no idea if the message got there."
+      },
+      {
+        "label": "misunderstood",
+        "text": "The data would no longer be encrypted."
+      }
+    ]
+  },
+  {
+    "id": "binary-search",
+    "question": "What goes wrong if you run binary search on an unsorted list?",
+    "required_ideas": [
+      "binary search discards half of the list at each step",
+      "discarding is only safe when the list is sorted",
+      "it can miss an item that is in the list"
+    ],
+    "misconceptions": [
+      "binary search sorts the list first"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "Each step throws away one half, and that only works if everything smaller is on one side. If it's jumbled you may throw away the half with your item and say it isn't there."
+      },
+      {
+        "label": "partly understood",
+        "shows": [
+          2
+        ],
+        "text": "It might say the number isn't there even though it is."
+      },
+      {
+        "label": "misunderstood",
+        "text": "Nothing, because binary search puts the list in order first."
+      }
+    ]
+  },
+  {
+    "id": "photosynthesis-dark",
+    "question": "What happens to a plant kept in complete darkness for weeks?",
+    "required_ideas": [
+      "plants need light to make sugar by photosynthesis",
+      "without new sugar the plant runs out of energy and dies"
+    ],
+    "misconceptions": [
+      "plants get their food from the soil"
+    ],
+    "answers": [
+      {
+        "label": "understood",
+        "text": "No light means it can't make its own food, so once the stored food is used up it starves."
+      },
+      {
+        "label": "partly understood",
+        "shows": [
+          1
+        ],
+        "text": "It slowly weakens and dies because it has no energy left."
+      },
+      {
+        "label": "misunderstood",
+        "text": "It stays healthy because it gets its food from the soil."
+      }
+    ]
+  }
+]

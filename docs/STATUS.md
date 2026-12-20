@@ -2,7 +2,7 @@
 
 **Machine:** Windows 11, RTX 3050 (4 GB), Ollama 0.40.24.
 
-**Tests:** 263 automated tests pass, with every model and network call mocked. Lint is clean.
+**Tests:** 266 automated tests pass, with every model and network call mocked. Lint is clean.
 
 ## What works, honestly
 
@@ -62,7 +62,7 @@
    .\run_tests.bat
    ```
 
-   Expect `263 passed` and no ruff errors.
+   Expect `266 passed` and no ruff errors.
 2. **App:**
 
    ```powershell
@@ -86,7 +86,7 @@
    .\.venv\Scripts\python.exe scripts\eval_grader.py --tier small
    ```
 
-   Expect about 15–16/25.
+   Expect about 19–20/26. Add `--set holdout` for the second set (expect about 13/15).
 5. **Claim backlog** (expect 0 if already done):
 
    ```powershell

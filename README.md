@@ -171,8 +171,9 @@ flowchart LR
   lesson: starting at once took over 5 minutes in a test.
   The first lesson after loading a syllabus can take longer, because deep analysis runs in the
   background.
-- **Grading accuracy is modest.** On the 25-answer eval set, llama3.2:3b scores 15–16/25 (60–64%).
-  Most misses are one level off ("partly" vs "understood"). See
+- **Grading accuracy is modest.** On the 26-answer eval set, llama3.2:3b scores 19–20/26 (73–77%).
+  Most misses are one level off ("partly" vs "understood"), but 2 of the 7 wrong answers in that set
+  still earn credit they should not. See
   [docs/GRADER_COMPARISON.md](docs/GRADER_COMPARISON.md).
 - **3B models make content mistakes.** Lessons can contain errors. Factual claims in each lesson are
   extracted and **cross-checked** in the background by a second model family (a minimal Verifier, see

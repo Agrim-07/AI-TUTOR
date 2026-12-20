@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 
@@ -6,6 +7,7 @@ from fakes import ScriptedLLM
 from tutor.assessment.assessor import Assessor
 from tutor.assessment.rubric import decide_verdict, evidence_in_answer, mastery_score, place_evidence, verify_judgements
 from tutor.domain.models import CheckQuestion, ConceptRubric, IdeaJudgement, Verdict
+from tutor.llm.base import LLMError
 from tutor.llm.json_utils import ModelOutputError, extract_json_object
 from tutor.llm.router import ModelRouter
 from tutor.teaching import prompts
@@ -73,6 +75,10 @@ async def test_assessor_uses_a_different_model_from_writer(router):
     assert llm.calls[0][1] == "strands:llama3.2:3b"  # assessment runs as a Strands Agent (strands_jobs)
 
 
+async def same_for_all(model_id, texts):
+    return [[1.0] for _ in texts]
+
+
 async def test_grade_accepts_own_wording_analogy(router):
     answer = "Think of a pile of plates: whatever you did most recently comes off first, always from the top."
     model_out = {
@@ -86,7 +92,9 @@ async def test_grade_accepts_own_wording_analogy(router):
         ],
         "misconception": None,
     }
-    result = await Assessor(ScriptedLLM([json.dumps(model_out)]), router).grade(QUESTION, answer)
+    llm = ScriptedLLM([json.dumps(model_out)])
+    llm.embed = same_for_all  # word-count vectors know no paraphrases; the real model keeps both credits
+    result = await Assessor(llm, router).grade(QUESTION, answer)
     assert result.verdict is Verdict.UNDERSTOOD
 
 
@@ -109,11 +117,12 @@ def ideas(*present_with_evidence):
     ]
 
 
-async def test_full_credit_is_one_model_call(router):
+async def test_full_credit_needs_no_single_idea_calls(router):
     first = {"ideas": ideas("newest change is undone first", "only at the top"), "misconception": None}
     llm = ScriptedLLM([json.dumps(first)])
     result = await Assessor(llm, router).grade(QUESTION, "The newest change is undone first, only at the top.")
-    assert result.verdict is Verdict.UNDERSTOOD and len(llm.calls) == 1
+    assert result.verdict is Verdict.UNDERSTOOD
+    assert [kind for kind, *_ in llm.calls] == ["complete", "embed"]
 
 
 def test_grader_prompt_asks_for_meaning_not_wording():
@@ -197,3 +206,42 @@ async def test_misconception_must_be_quoted_from_this_answer_and_be_about_it(rou
     assert await named("large amounts of small data") is None  # the right words, never said in this order
     stated = "I think the device would still work, only slower."
     assert await named("<student>the device would still work</student>", stated) == wrong  # tags copied by the model
+
+
+async def test_each_uncredited_idea_is_checked_alone_and_only_fitting_quotes_count(router):
+    """Live case, 20 Dec: the model credited only idea 1, with a quote that shows ideas 2 and 3."""
+    question = CheckQuestion("q", "short", "What if you used MOV to C instead of B?", ConceptRubric(MOV_IDEAS, ()))
+    answer = "Register A will move to Register C instead of Register B"
+    llm = ScriptedLLM([json.dumps({"ideas": [{"idea": MOV_IDEAS[0], "present": True, "evidence": answer}]})])
+    llm.idea_checks = {idea: json.dumps({"evidence": answer, "present": True}) for idea in MOV_IDEAS}  # says yes to all
+    direction = {MOV_IDEAS[0]: 0.51, MOV_IDEAS[1]: 0.69, MOV_IDEAS[2]: 0.65, answer: 1.0}  # real similarities
+
+    async def embed(model_id, texts):
+        return [[direction[t], math.sqrt(1 - direction[t] ** 2)] for t in texts]
+
+    llm.embed = embed
+    result = await Assessor(llm, router).grade(question, answer)
+    assert [j.present for j in result.judgements] == [False, True, True]
+    assert result.verdict is Verdict.PARTLY
+    asked = [messages[1].content for _, _, messages in llm.calls if messages[0].content == prompts.IDEA_SYSTEM]
+    assert asked and all(sum(idea in text for idea in MOV_IDEAS) == 1 for text in asked)  # one idea per call
+
+
+async def test_a_single_idea_call_must_quote_the_answer(router):
+    llm = ScriptedLLM([json.dumps({"ideas": ideas("undone first", None)})])
+    llm.idea_checks = {IDEAS[1]: json.dumps({"evidence": "push and pop at one end", "present": True})}
+    llm.embed = same_for_all
+    result = await Assessor(llm, router).grade(QUESTION, "The last edit is undone first.")
+    assert [j.present for j in result.judgements] == [True, False]
+
+
+async def test_without_embeddings_grading_falls_back_to_the_single_call(router):
+    llm = ScriptedLLM([json.dumps({"ideas": ideas("undone first", None)})])
+    llm.idea_checks = {IDEAS[1]: json.dumps({"evidence": "undone first", "present": True})}
+
+    async def down(model_id, texts):
+        raise LLMError("no embeddings")
+
+    llm.embed = down
+    result = await Assessor(llm, router).grade(QUESTION, "The last edit is undone first.")
+    assert [j.present for j in result.judgements] == [True, False]  # no unchecked extra credit

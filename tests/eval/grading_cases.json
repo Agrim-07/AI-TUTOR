@@ -20,7 +20,10 @@
       },
       {
         "label": "partly understood",
-        "text": "The stack has no items in it so there is nothing there."
+        "text": "The stack has no items in it so there is nothing there.",
+        "shows": [
+          0
+        ]
       },
       {
         "label": "misunderstood",
@@ -45,7 +48,10 @@
       },
       {
         "label": "partly understood",
-        "text": "Because it arrived last, so it is at the back of the line."
+        "text": "Because it arrived last, so it is at the back of the line.",
+        "shows": [
+          0
+        ]
       },
       {
         "label": "misunderstood",
@@ -70,7 +76,10 @@
       },
       {
         "label": "partly understood",
-        "text": "Because the last thing you did gets undone first."
+        "text": "Because the last thing you did gets undone first.",
+        "shows": [
+          0
+        ]
       },
       {
         "label": "misunderstood",
@@ -95,7 +104,10 @@
       },
       {
         "label": "partly understood",
-        "text": "the program would run slowly"
+        "text": "the program would run slowly",
+        "shows": [
+          2
+        ]
       }
     ]
   },
@@ -137,7 +149,10 @@
       },
       {
         "label": "partly understood",
-        "text": "Because the two threads would clash over the counter."
+        "text": "Because the two threads would clash over the counter.",
+        "shows": [
+          0
+        ]
       },
       {
         "label": "misunderstood",
@@ -162,7 +177,10 @@
       },
       {
         "label": "partly understood",
-        "text": "Because all the pieces are the same size."
+        "text": "Because all the pieces are the same size.",
+        "shows": [
+          0
+        ]
       },
       {
         "label": "misunderstood",
@@ -185,7 +203,10 @@
       },
       {
         "label": "partly understood",
-        "text": "The cache is quicker than main memory."
+        "text": "The cache is quicker than main memory.",
+        "shows": [
+          0
+        ]
       }
     ]
   },
@@ -206,11 +227,37 @@
       },
       {
         "label": "partly understood",
-        "text": "Low-priority ones might never get a turn."
+        "text": "Low-priority ones might never get a turn.",
+        "shows": [
+          1
+        ]
       },
       {
         "label": "misunderstood",
         "text": "The OS kills low priority processes to free up memory."
+      }
+    ]
+  },
+  {
+    "id": "mov-live-wrong-idea",
+    "question": "What would happen if you used the `MOV` instruction to move data from register `A` to register `C` instead of `B`?",
+    "required_ideas": [
+      "The instruction set defines how the microprocessor performs operations",
+      "The `MOV` instruction moves data from one register to another",
+      "Using the wrong register in the `MOV` instruction can result in incorrect data transfer"
+    ],
+    "misconceptions": [
+      "The `MOV` instruction can only move data from the accumulator to a register",
+      "Using the `MOV` instruction to move data between registers is not necessary"
+    ],
+    "answers": [
+      {
+        "label": "partly understood",
+        "shows": [
+          1,
+          2
+        ],
+        "text": "Register A will move to Register C instead of Register B"
       }
     ]
   }

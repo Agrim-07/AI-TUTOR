@@ -27,7 +27,8 @@ from tutor.domain.models import CheckQuestion, ConceptRubric
 from tutor.llm.base import LLMError
 from tutor.llm.router import Job, ModelRouter
 
-CASES = Path(__file__).resolve().parents[1] / "tests" / "eval" / "grading_cases.json"
+EVAL = Path(__file__).resolve().parents[1] / "tests" / "eval"
+CASES = {"main": EVAL / "grading_cases.json", "holdout": EVAL / "grading_holdout.json"}
 GB = 1024**3
 
 
@@ -76,14 +77,19 @@ async def loaded_models(host: str) -> list[dict]:
     ]
 
 
-async def run(tier: str, assessor_model: str | None) -> dict:
+def expected_ideas(answer: dict, count: int) -> set[int]:
+    """Ideas the answer shows: labelled for partial answers, all for 'understood', none for 'misunderstood'."""
+    return set(answer.get("shows", range(count) if answer["label"] == "understood" else ()))
+
+
+async def run(tier: str, assessor_model: str | None, case_set: str = "main") -> dict:
     """Grade every answer in the set; print one line per answer and a summary; return the summary."""
     settings = get_settings().model_copy(update={"model_tier": ModelTier(tier)})
     router = build_router(settings)
     view = _AssessorOverride(router, assessor_model) if assessor_model else router
     model = view.model_for(Job.ASSESSMENT)
     assessor = Assessor(build_llm(settings), view)  # type: ignore[arg-type]
-    cases = json.loads(CASES.read_text(encoding="utf-8"))
+    cases = json.loads(CASES[case_set].read_text(encoding="utf-8"))
     ram_before = free_ram_gb()
 
     first = cases[0]
@@ -92,7 +98,7 @@ async def run(tier: str, assessor_model: str | None) -> dict:
     await assessor.grade(warm_q, first["answers"][0]["text"])
     cold_seconds = time.perf_counter() - started
 
-    total = correct = errors = 0
+    total = correct = errors = wrongly_credited = missed = ideas = 0
     latencies: list[float] = []
     for case in cases:
         question = CheckQuestion(
@@ -104,21 +110,29 @@ async def run(tier: str, assessor_model: str | None) -> dict:
         for answer in case["answers"]:
             started = time.perf_counter()
             try:
-                got = (await assessor.grade(question, answer["text"])).verdict.value
+                result = await assessor.grade(question, answer["text"])
+                got, shown = result.verdict.value, {i for i, j in enumerate(result.judgements) if j.present}
             except LLMError as exc:  # one failed call is a wrong answer, not the end of the run
-                got, errors = f"ERROR ({exc})", errors + 1
+                got, errors, shown = f"ERROR ({exc})", errors + 1, set()
             latencies.append(time.perf_counter() - started)
             ok = got == answer["label"]
+            expected = expected_ideas(answer, len(case["required_ideas"]))
+            ideas += len(case["required_ideas"])
+            wrongly_credited, missed = wrongly_credited + len(shown - expected), missed + len(expected - shown)
             total, correct = total + 1, correct + ok
             print(
                 f"{'OK ' if ok else 'BAD'} {case['id']:<28} expected={answer['label']:<18} "
-                f"got={got:<18} {latencies[-1]:5.1f}s",
+                f"got={got:<18} "
+                f"ideas expected={sorted(expected)} got={sorted(shown)} {latencies[-1]:5.1f}s",
                 flush=True,
             )
     summary = {
         "assessor_model": model,
         "accuracy": f"{correct}/{total}",
         "accuracy_pct": round(100 * correct / total),
+        "ideas_right": f"{ideas - wrongly_credited - missed}/{ideas}",
+        "ideas_wrongly_credited": wrongly_credited,
+        "ideas_missed": missed,
         "model_call_errors": errors,
         "first_call_incl_load_s": round(cold_seconds, 1),
         "median_latency_s": round(statistics.median(latencies), 1),
@@ -135,8 +149,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--tier", default="default", choices=[t.value for t in ModelTier])
     parser.add_argument("--assessor-model", help="override only the assessor model, e.g. llama3.1:8b")
+    parser.add_argument("--set", default="main", choices=list(CASES), help="which labelled answers to grade")
     parser.add_argument("--json", type=Path, help="also write the summary to this file")
     args = parser.parse_args()
-    result = asyncio.run(run(args.tier, args.assessor_model))
+    result = asyncio.run(run(args.tier, args.assessor_model, args.set))
     if args.json:
         args.json.write_text(json.dumps(result, indent=2), encoding="utf-8")

@@ -104,3 +104,45 @@ partial one, and in three cases a wrong answer that sounds related. The set now 
   16/25 and 17/25 under both. The rules fix the live cases; they do not make the grader more accurate.
 - **Still open:** with a single required idea, or a paraphrase that shares no words with any idea, a
   quote that does not fit can still earn credit.
+
+## 20 Dec: each idea graded on its own, with an evidence fit check
+
+**Live case:** "Register A will move to Register C instead of Register B" earned credit for "the
+instruction set defines how the microprocessor performs operations". The two ideas it does show were
+marked missing.
+
+**The grader now:**
+
+1. One call judges the whole rubric and looks for misconceptions, as before.
+2. Each idea that call did not credit is checked in a call of its own, which sees only that idea.
+3. A quote counts only if it fits its idea about as well as the rubric idea it fits best (embedding
+   similarity, tolerance 0.07). Without embeddings, step 2 is skipped.
+
+**New measurements:** verdict accuracy alone can hide this bug, so partial answers now list the ideas they
+show (`shows`), and `eval_grader.py` reports ideas wrongly credited and missed. The MOV answer is in the
+set (26 answers). `grading_holdout.json` has 15 more answers, written after the rule and its tolerance
+were fixed. It is no longer unseen: use new answers to judge the next change.
+
+**Results (llama3.2:3b, default tier, three runs each):**
+
+| | Before | After |
+|---|---|---|
+| Main set, verdicts | 17, 17, 16 /26 | **19, 20, 19 /26** |
+| Main set, ideas right | 43, 43, 42 /53 | 43, 45, 43 /53 |
+| Main set, ideas wrongly credited | 1, 2, 2 | **5, 4, 5 (worse)** |
+| Main set, ideas missed | 9, 8, 9 | 5, 4, 5 |
+| Main set, wrong answers caught | 6, 6, 6 /7 | **5, 5, 5 /7 (worse)** |
+| Held-out set, verdicts | 8, 9, 9 /15 | **13, 13, 13 /15** |
+| Held-out set, ideas right | 26, 27, 27 /33 | 31, 31, 30 /33 |
+| MOV answer, ideas credited | none | the right two, 3 of 3 runs |
+
+- **Cost:** the grader is more generous. "The OS keeps sliding processes together to close the gaps" is
+  wrong and is now "partly understood". "Undo removes your first action first" was already "partly
+  understood" and now often passes as "understood".
+- **Time:** about 5 s per answer (median, models loaded), up from about 4 s.
+- **Tried and rejected:** a fixed similarity threshold (0.5 to 0.7) lost more good paraphrases than it
+  removed bad credit. Single-idea calls without the fit check credited 14 ideas wrongly. Skipping step 2
+  after a confirmed misconception changed nothing.
+- **Known limits:** the fit check compares ideas within one rubric, so it cannot help when there is only one
+  required idea. It also cannot tell a statement from its opposite. Both sets are small and were labelled
+  by the same author who wrote the rule.

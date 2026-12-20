@@ -9,15 +9,17 @@ from dataclasses import replace
 
 from tutor.assessment.grounding import fallback_question, grounding_problems
 from tutor.assessment.rubric import (
+    cosine,
     decide_verdict,
     evidence_in_answer,
     place_evidence,
+    quote_fits,
     quoted_verbatim,
     shared_words,
     verify_judgements,
 )
 from tutor.domain.models import CheckQuestion, ConceptRubric, GradeResult, IdeaJudgement
-from tutor.llm.base import ChatMessage, LLMProvider, Role
+from tutor.llm.base import ChatMessage, LLMError, LLMProvider, Role
 from tutor.llm.json_utils import ModelOutputError, extract_json_object
 from tutor.llm.router import Job, ModelRouter
 from tutor.teaching import prompts
@@ -64,7 +66,12 @@ class Assessor:
         return question
 
     async def grade(self, question: CheckQuestion, answer: str) -> GradeResult:
-        """Grade one answer: model judges ideas, code verifies evidence and decides the verdict."""
+        """Grade one answer: the model judges ideas, code verifies evidence and decides the verdict.
+
+        One call judges the whole rubric and looks for misconceptions. Every idea it did not credit is then
+        checked in a call of its own, because the small model often pins a quote on the wrong idea or stops
+        after the first. Either way a quote counts only if it fits that idea (``_relevant``).
+        """
         rubric = question.rubric
         data = await self._ask_json(
             prompts.GRADER_SYSTEM,
@@ -77,13 +84,52 @@ class Assessor:
         dropped = [j.idea for j, v in zip(judgements, verified, strict=True) if j.present and not v.present]
         if dropped:
             logger.info("dropped %d 'present' judgements without evidence in the answer", len(dropped))
-        verified = place_evidence(verified)
+        verified, can_compare = await self._relevant(place_evidence(verified))
+        # Without the fit check, single-idea calls give far too much credit (docs/GRADER_COMPARISON.md).
+        if can_compare and not all(j.present for j in verified):
+            alone = [j if j.present else await self._check_idea(question.prompt, answer, j.idea) for j in verified]
+            verified, _ = await self._relevant(alone)
         attempted = data.get("not_an_answer") is not True
-        # No second "re-check" pass for missed paraphrases: on llama3.2:3b it over-credited partial and wrong
-        # answers (13/25 vs 17/25 without it on tests/eval/grading_cases.json; docs/GRADER_COMPARISON.md).
         misconception, quote = _supported_misconception(data, answer, verified)
         result = decide_verdict(tuple(verified), misconception, quote)
         return result if attempted else replace(result, attempted=False)
+
+    async def _check_idea(self, prompt: str, answer: str, idea: str) -> IdeaJudgement:
+        """Judge one idea on its own; an unreadable reply counts as not shown."""
+        try:
+            data = await self._ask_json(prompts.IDEA_SYSTEM, prompts.idea_prompt(prompt, answer, idea))
+        except ModelOutputError:
+            return IdeaJudgement(idea, False)
+        quote = data.get("evidence")
+        judgement = IdeaJudgement(idea, data.get("present") is True, str(quote) if quote else None)
+        return verify_judgements([judgement], answer)[0]
+
+    async def _relevant(self, judgements: list[IdeaJudgement]) -> tuple[list[IdeaJudgement], bool]:
+        """Withdraw credit whose quote clearly fits another idea of the rubric better.
+
+        Returns the judgements and whether the check could run. With a single idea there is nothing to
+        compare with, so everything passes.
+        """
+        ideas = [j.idea for j in judgements]
+        quotes = [j.evidence for j in judgements if j.present and j.evidence]
+        if len(ideas) < 2 or not quotes:
+            return judgements, True
+        try:
+            vectors = await self._llm.embed(self._router.model_for(Job.EMBEDDING), [*ideas, *quotes])
+        except LLMError:
+            logger.warning("embeddings unavailable: grading without the evidence fit check")
+            return judgements, False
+        by_quote = dict(zip(quotes, vectors[len(ideas) :], strict=True))
+        checked = []
+        for judgement in judgements:
+            if judgement.present and judgement.evidence:
+                quote = by_quote[judgement.evidence]
+                similarity = {idea: cosine(quote, v) for idea, v in zip(ideas, vectors, strict=False)}
+                if not quote_fits(judgement.idea, similarity):
+                    logger.info("withdrew credit: the quote fits another idea better")
+                    judgement = IdeaJudgement(judgement.idea, False, None)
+            checked.append(judgement)
+        return checked, True
 
     async def _ask_json(self, system: str, user: str) -> dict:
         model = self._router.model_for(Job.ASSESSMENT)
