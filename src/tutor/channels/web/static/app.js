@@ -120,7 +120,7 @@ function send(text) {
     method: "POST",
     headers: { "Content-Type": "application/json", ...identityHeaders() },
     body: JSON.stringify({ message: text }),
-  }, text ? "Thinking… (local model; the first reply can take up to a minute)" : null);
+  }, text ? "Thinking… (local model; a reply can take a few minutes on a CPU)" : null);
 }
 
 function uploadFile(file) {
@@ -181,13 +181,22 @@ function renderPlan(plan) {
   if (plan.skipped.length) root.append(el("div", "muted small", "Skipped for time: " + plan.skipped.join(", ")));
 }
 
+// While the background analysis runs, keep the panel current without waiting for the next message.
+const ANALYSIS_POLL_MS = 5000;
+let analysisTimer = null;
+
 async function refreshPanel() {
+  clearTimeout(analysisTimer);
   try {
     const res = await fetch("/api/subject", { headers: identityHeaders() });
     if (!res.ok) return;
     const view = await res.json();
     document.getElementById("subject-badge").textContent = view.active || "";
     document.getElementById("analysis").textContent = view.active ? "Deep analysis: " + (view.analysis || "none") : "";
+    if (view.analysis === "queued" || view.analysis === "running") {
+      clearTimeout(analysisTimer);
+      analysisTimer = setTimeout(refreshPanel, ANALYSIS_POLL_MS);
+    }
     const pyq = view.pyq || {};
     for (const kind of ["notes", "qa", "pyq", "solutions"]) {
       const link = document.getElementById("dl-" + kind);

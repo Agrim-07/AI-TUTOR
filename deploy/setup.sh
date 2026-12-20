@@ -2,13 +2,15 @@
 # AI Study Tutor: set up (or update) one Ubuntu EC2 instance (CPU only, x86_64).
 #
 # Run ON THE SERVER, from the unpacked project folder:   sudo bash deploy/setup.sh
+# Options: --tier small|default|quality   model tier (default: the one in .env; "default" on first run)
+#          --skip-models                  do not pull models
 #
 # What it does (idempotent: re-run it to deploy a new version; .env and data/ are kept):
 #   1. apt packages: Python 3 + venv, curl, rsync, zstd, and the libraries OpenCV needs for OCR
 #   2. system user 'tutor'; code in /opt/ai-tutor (root-owned, read-only to the service)
-#   3. Ollama (official installer), bound to 127.0.0.1 only; pulls the small-tier models
+#   3. Ollama (official installer), bound to 127.0.0.1 only; pulls the models of the configured tier
 #   4. Python venv with the project's requirements
-#   5. /opt/ai-tutor/.env from .env.example on first run (small tier, OLLAMA_ONE_CHAT_MODEL=false)
+#   5. /opt/ai-tutor/.env from .env.example on first run (default tier: 7B writer; OLLAMA_ONE_CHAT_MODEL=false)
 #   6. systemd services: ai-tutor-web (always) and ai-tutor-telegram (only if a token is set)
 #
 # It makes NO AWS API calls and needs no AWS credentials or instance role.
@@ -18,12 +20,16 @@ APP_DIR=/opt/ai-tutor
 APP_USER=tutor
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKIP_MODELS=0
-for arg in "$@"; do
-  case "$arg" in
+TIER=""  # empty: keep MODEL_TIER from an existing .env
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --skip-models) SKIP_MODELS=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
-    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+    --tier) TIER="${2:-}"; shift || true
+      case "$TIER" in small|default|quality) ;; *) echo "--tier needs small, default or quality" >&2; exit 2 ;; esac ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 log() { printf '\n==> %s\n' "$*"; }
@@ -94,15 +100,17 @@ if [[ ! -f "$ENV_FILE" ]]; then
   log "Creating $ENV_FILE from .env.example (edit it to add a Telegram token)"
   cp "$APP_DIR/.env.example" "$ENV_FILE"
   set_env MODEL_PROVIDER ollama
-  set_env MODEL_TIER small
+  set_env MODEL_TIER default            # qwen2.5:7b writer, llama3.2:3b assessor
   set_env OLLAMA_HOST http://127.0.0.1:11434
   set_env OLLAMA_ONE_CHAT_MODEL false   # RAM holds writer and assessor together on this instance
+  set_env OLLAMA_TIMEOUT_SECONDS 900    # a 7B model on CPU can need minutes for a long JSON reply
   set_env USE_STRANDS true
   set_env WEB_HOST 127.0.0.1            # reach it through an SSH tunnel (deploy/README.md)
   set_env WEB_PORT 8000
 else
   log "Keeping the existing $ENV_FILE"
 fi
+if [[ -n "$TIER" ]]; then set_env MODEL_TIER "$TIER"; fi
 chown root:"$APP_USER" "$ENV_FILE"
 chmod 640 "$ENV_FILE"  # readable by the service, editable only with sudo, never world-readable
 
@@ -111,7 +119,7 @@ if [[ $SKIP_MODELS -eq 0 ]]; then
   # The model list comes from config/model_router.yaml (ollama provider, configured tier), so it
   # always matches what the app will ask for.
   tier="$(grep -E '^MODEL_TIER=' "$ENV_FILE" | cut -d= -f2 | awk '{print $1}')"
-  tier="${tier:-small}"
+  tier="${tier:-default}"
   models="$(PYTHONDONTWRITEBYTECODE=1 "$APP_DIR/.venv/bin/python" - "$tier" <<'PY'
 import sys
 import yaml
@@ -155,5 +163,5 @@ Done.
   Telegram:  $telegram
   Logs:      journalctl -u ai-tutor-web -f      journalctl -u ai-tutor-telegram -f
   Smoke test (one teach + grade turn on a throwaway database):
-             sudo -u $APP_USER -H $APP_DIR/.venv/bin/python $APP_DIR/scripts/smoke_turn.py
+             sudo -u $APP_USER -H $APP_DIR/.venv/bin/python $APP_DIR/scripts/smoke_turn.py --timeout 900
 EOF

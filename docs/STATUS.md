@@ -2,7 +2,7 @@
 
 **Machine:** Windows 11, RTX 3050 (4 GB), Ollama 0.40.24.
 
-**Tests:** 238 automated tests pass, with every model and network call mocked. Lint is clean.
+**Tests:** 239 automated tests pass, with every model and network call mocked. Lint is clean.
 
 ## What works, honestly
 
@@ -50,7 +50,9 @@
 - The first lesson varies because deep analysis of the syllabus runs in the background at the
   same time.
 - In the UI on a fresh demo database: lesson 19 s, grade 22 s.
-- **Demo on the small tier.**
+- **The demo uses the default tier** (decided 20 Dec), with waits trimmed in editing. Timed on
+  20 Dec once the syllabus analysis had finished (182 s): lesson 26 s, grade 31 s, gap re-teach 69 s.
+  Starting the lesson while the analysis ran took 326 s.
 
 ## Verification checklist (what you can run yourself)
 
@@ -60,11 +62,11 @@
    .\run_tests.bat
    ```
 
-   Expect `238 passed` and no ruff errors.
+   Expect `239 passed` and no ruff errors.
 2. **App:**
 
    ```powershell
-   .\run.bat --demo --tier small
+   .\run.bat --demo
    ```
 
    - The browser opens at onboarding.

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tutor.config.settings import Settings
+from tutor.config.settings import ModelTier, Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
@@ -30,7 +30,8 @@ def test_every_env_key_setup_writes_is_a_real_setting():
     fields = {name.upper() for name in Settings.model_fields}
     assert keys <= fields, keys - fields
     assert re.search(r"^\s*set_env OLLAMA_ONE_CHAT_MODEL false", SETUP, flags=re.M)
-    assert re.search(r"^\s*set_env MODEL_TIER small", SETUP, flags=re.M)
+    assert re.search(r"^\s*set_env MODEL_TIER default", SETUP, flags=re.M)
+    assert re.search(r"^\s*set_env OLLAMA_TIMEOUT_SECONDS 900", SETUP, flags=re.M)
     assert re.search(r"^\s*set_env WEB_HOST 127\.0\.0\.1", SETUP, flags=re.M)
 
 
@@ -55,8 +56,9 @@ def test_bot_config_errors_do_not_restart_loop():
 def test_ollama_stays_on_loopback_and_models_come_from_the_router():
     override = (DEPLOY / "systemd" / "ollama-override.conf").read_text(encoding="utf-8")
     assert 'OLLAMA_HOST=127.0.0.1:11434"' in override
-    small = yaml.safe_load((ROOT / "config" / "model_router.yaml").read_text(encoding="utf-8"))["models"]["ollama"]
-    assert {"qwen2.5:3b", "llama3.2:3b", "nomic-embed-text"} <= set(small["small"].values())
+    tiers = yaml.safe_load((ROOT / "config" / "model_router.yaml").read_text(encoding="utf-8"))["models"]["ollama"]
+    assert set(tiers["default"].values()) == {"qwen2.5:7b", "llama3.2:3b", "nomic-embed-text"}  # what EC2 pulls
+    assert 'tier="${tier:-default}"' in SETUP  # fallback when .env has no MODEL_TIER
     assert "model_router.yaml" in SETUP  # setup pulls what the router names, not a hard-coded list
 
 
@@ -64,6 +66,12 @@ def test_setup_makes_no_aws_calls_and_never_touches_credentials():
     commands = "\n".join(line for line in SETUP.lower().splitlines() if not line.lstrip().startswith("#"))
     for forbidden in ("aws ", "boto3", ".aws/", "aws_access_key", "aws_secret", "169.254.169.254"):
         assert forbidden not in commands
+
+
+def test_tier_stays_configurable():
+    assert 'if [[ -n "$TIER" ]]; then set_env MODEL_TIER "$TIER"; fi' in SETUP  # --tier wins over .env
+    allowed = re.search(r'case "\$TIER" in ([\w|]+)\)', SETUP).group(1).split("|")
+    assert set(allowed) == {tier.value for tier in ModelTier}
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")

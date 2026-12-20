@@ -1,7 +1,7 @@
 # Deploying on AWS EC2 (one CPU instance)
 
-One Ubuntu EC2 instance runs everything: the web app, the Telegram bot and Ollama with the small-tier
-models. No Bedrock, no other AWS service, and no AWS credentials on the instance.
+One Ubuntu EC2 instance runs everything: the web app, the Telegram bot and Ollama with the
+default-tier models (qwen2.5:7b writer, llama3.2:3b assessor). No Bedrock, no other AWS service, and no AWS credentials on the instance.
 
 Nothing in this folder runs AWS commands. You create the instance yourself in the AWS console
 (step 1). Everything after that happens over SSH on the instance.
@@ -18,12 +18,17 @@ Nothing in this folder runs AWS commands. You create the instance yourself in th
 | IAM instance profile | **none** (the app makes no AWS calls) |
 | Metadata | IMDSv2 required (the console default) |
 
-Why 16 GiB: the writer (qwen2.5:3b), assessor (llama3.2:3b) and embedding model (nomic-embed-text)
-stay loaded together (about 6 GiB), plus the app, OCR and the OS. That is also why the server
+Why 16 GiB: the writer (qwen2.5:7b, 5.0 GiB), assessor (llama3.2:3b, 2.7 GiB) and embedding model
+(nomic-embed-text, about 0.3 GiB) stay loaded together: about 8 GiB, measured CPU-only with the app's
+6144-token context. The app, OCR and the OS need the rest. 32 GiB leaves comfortable headroom. That is also why the server
 `.env` sets `OLLAMA_ONE_CHAT_MODEL=false`: the model-swap gate is only needed on a 4 GB laptop GPU.
 
-Speed: this is CPU inference. Expect a teaching turn and a grading turn to take tens of seconds each
-on the small tier. Measure it with the smoke test (step 4) before you rely on a number.
+Speed: this is CPU inference with a 7B writer, so expect a turn to take **minutes**, not seconds. For
+scale, a laptop CPU-only run gave 4.3 tokens/s for qwen2.5:7b and 9.2 for llama3.2:3b; EC2 has not been
+measured. Run the smoke test (step 4) before you rely on a number. `--tier small` is faster.
+
+After a syllabus is loaded, its analysis runs in the background on the same CPU. Wait until the side
+panel shows `Deep analysis: done` before the first lesson.
 
 ## 2. Copy the code to the server
 
@@ -61,12 +66,23 @@ cd ~/ai-tutor-src && sudo bash deploy/setup.sh
 3. installs Ollama with its official installer, bound to `127.0.0.1` only, and pulls the models that
    `config/model_router.yaml` lists for the configured tier;
 4. creates the venv and installs `requirements.txt`;
-5. on the first run only, creates `/opt/ai-tutor/.env` from `.env.example` with `MODEL_TIER=small`,
-   `OLLAMA_ONE_CHAT_MODEL=false` and `WEB_HOST=127.0.0.1` (mode 640, owner root, group tutor);
+5. on the first run only, creates `/opt/ai-tutor/.env` from `.env.example` with `MODEL_TIER=default`,
+   `OLLAMA_ONE_CHAT_MODEL=false`, `OLLAMA_TIMEOUT_SECONDS=900` and `WEB_HOST=127.0.0.1` (mode 640, owner root, group tutor);
 6. installs and starts the systemd services `ai-tutor-web` and, if a token is set, `ai-tutor-telegram`,
    then waits for `/api/health`.
 
 It makes no AWS API calls. Re-running it deploys a new version and keeps `.env` and `data/`.
+
+**Changing the model tier** (`small`, `default` or `quality`): this sets `MODEL_TIER` in the server's
+`.env`, pulls that tier's models and restarts the services.
+
+```bash
+cd ~/ai-tutor-src && sudo bash deploy/setup.sh --tier small
+```
+
+Without `--tier`, an existing `.env` keeps its tier. If you set this server up earlier with the small
+tier, run it once with `--tier default`, and check that its `.env` has `OLLAMA_ONE_CHAT_MODEL=false` and
+`OLLAMA_TIMEOUT_SECONDS=900`.
 
 ## 4. Configure `.env` on the server, then smoke-test
 
@@ -87,7 +103,7 @@ cd ~/ai-tutor-src && sudo bash deploy/setup.sh --skip-models
 The smoke test runs one real teach + grade turn on a throwaway database and prints the timings:
 
 ```bash
-sudo -u tutor -H /opt/ai-tutor/.venv/bin/python /opt/ai-tutor/scripts/smoke_turn.py
+sudo -u tutor -H /opt/ai-tutor/.venv/bin/python /opt/ai-tutor/scripts/smoke_turn.py --timeout 900
 ```
 
 ## 5. Open the web app

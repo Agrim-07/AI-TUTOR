@@ -27,7 +27,7 @@ You can use it through a web chat or a Telegram bot. Built for AWS Winter Hacks.
 You need **Python 3.11+** and **[Ollama](https://ollama.com/download)**.
 
 ```powershell
-.\run.bat --tier small --pull
+.\run.bat --pull
 ```
 
 - **First run:** creates `.venv` inside the project and installs the requirements there. It also
@@ -40,10 +40,12 @@ You need **Python 3.11+** and **[Ollama](https://ollama.com/download)**.
 Other runs:
 
 ```powershell
-.\run.bat --demo --tier small
+.\run.bat --demo
 ```
 
-The command above starts on a fresh, empty demo database (`data\demo\<time>\`). Old history never
+Add `--tier small` to either command for faster, simpler answers on a weak machine.
+
+`--demo` starts on a fresh, empty demo database (`data\demo\<time>\`). Old history never
 appears on screen. [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) is the 3-minute demo using it.
 
 ```powershell
@@ -68,8 +70,8 @@ bot in its own window. Telegram messages pass through Telegram's servers (see
 
 | Tier | Writer / teaching | Assessor (grading) | PYQ mapping | Fits |
 |---|---|---|---|---|
-| `small` | qwen2.5:3b | llama3.2:3b | llama3.2:3b | 4 GB GPU, fastest; what the demo uses |
-| `default` | qwen2.5:7b | llama3.2:3b | qwen2.5:7b | 4 GB GPU + RAM, slower and better text |
+| `small` | qwen2.5:3b | llama3.2:3b | llama3.2:3b | 4 GB GPU, fastest |
+| `default` | qwen2.5:7b | llama3.2:3b | qwen2.5:7b | 4 GB GPU + RAM, slower and better text; **what the demo and the EC2 deployment use** |
 | `quality` | qwen2.5:7b | llama3.1:8b | qwen3:8b | needs more memory; `run.bat --tier quality --pull` fetches qwen3:8b |
 
 - **Embeddings:** `nomic-embed-text` on every tier.
@@ -162,7 +164,9 @@ flowchart LR
 
 ## Honest limits
 
-- **Speed:** a teaching or grading turn takes about 20–25 s on the small tier on an RTX 3050 (4 GB).
+- **Speed:** on an RTX 3050 (4 GB), a turn takes about 20–25 s on the small tier and 25–70 s on the
+  default tier. On the default tier, wait for `Deep analysis: done` (about 3 minutes) before the first
+  lesson: starting at once took over 5 minutes in a test.
   The first lesson after loading a syllabus can take longer, because deep analysis runs in the
   background.
 - **Grading accuracy is modest.** On the 25-answer eval set, llama3.2:3b scores 15–16/25 (60–64%).
@@ -202,7 +206,7 @@ flowchart LR
         W["ai-tutor-web<br/>FastAPI web app<br/>127.0.0.1:8000"]
         BOT["ai-tutor-telegram<br/>bot (long polling)"]
         CORE["Tutor core<br/>Strands Agents: writer, assessor, solutions<br/>planner · PYQ mapper · PDFs"]
-        O["Ollama · 127.0.0.1:11434<br/>qwen2.5:3b · llama3.2:3b · nomic-embed-text"]
+        O["Ollama · 127.0.0.1:11434<br/>qwen2.5:7b · llama3.2:3b · nomic-embed-text"]
         D[("SQLite (WAL) + uploads + PDFs<br/>/opt/ai-tutor/data · EBS")]
         W --> CORE
         BOT --> CORE
@@ -216,7 +220,7 @@ flowchart LR
 
 | Runs where | What |
 |---|---|
-| EC2 instance | web app, Telegram bot, Ollama + small-tier models, SQLite database, uploads, generated PDFs |
+| EC2 instance | web app, Telegram bot, Ollama + default-tier models, SQLite database, uploads, generated PDFs |
 | Telegram's servers | chat messages and files sent to the bot, in transit (see `docs/PRIVACY.md`) |
 | Your laptop | only a browser, plus an SSH tunnel to reach the web app |
 | Not used | Bedrock and other hosted model APIs; no AWS credentials are on the instance |
@@ -225,8 +229,10 @@ flowchart LR
   listens on loopback.
 - **Processes:** two systemd services run as an unprivileged user and share one SQLite database in
   WAL mode.
+- **Models:** the default tier (qwen2.5:7b writes, llama3.2:3b assesses). Change it with
+  `sudo bash deploy/setup.sh --tier small`, which updates `MODEL_TIER` and pulls that tier's models.
 - **Memory:** `OLLAMA_ONE_CHAT_MODEL=false`, because the instance's RAM holds the writer and assessor
-  models together.
+  models together, so nothing is swapped between teaching and grading.
 
 **How to deploy:** see [deploy/README.md](deploy/README.md). It covers:
 
@@ -239,8 +245,8 @@ flowchart LR
 
 **Honest limits of the deployment:**
 
-- Inference is CPU-only, so each teaching or grading turn takes tens of seconds on the small tier.
-  Measure it with `scripts/smoke_turn.py` on the instance.
+- Inference is CPU-only with a 7B writer, so a teaching turn can take minutes. `--tier small` is
+  faster. Measure it with `scripts/smoke_turn.py` on the instance.
 - There is no HTTPS and no login yet. Use the SSH tunnel; sign-in is a Phase 2 roadmap item.
 - The deploy kit was written and syntax-checked on Windows. It has not yet been run on a real EC2
   instance.

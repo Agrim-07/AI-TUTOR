@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     model_tier: ModelTier = ModelTier.DEFAULT
     model_router_file: Path = PROJECT_ROOT / "config" / "model_router.yaml"
     llm_context_tokens: int = Field(default=6144, ge=2048, le=32768)
+    ollama_timeout_seconds: float = Field(default=300.0, ge=30)  # raise it for a 7B model on CPU
     verify_claims: bool = True  # cross-check extracted claims with the verifier model (background)
     llm_max_output_tokens: int = Field(default=2048, ge=256, le=16384)  # caps runaway generations
 

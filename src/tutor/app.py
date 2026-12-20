@@ -55,7 +55,6 @@ from tutor.teaching.writer import Writer
 
 logger = logging.getLogger(__name__)
 
-LLM_TIMEOUT_SECONDS = 300.0
 DEFAULT_BACKEND = {
     ModelProvider.OLLAMA: "ollama",
     ModelProvider.BEDROCK: "bedrock",
@@ -69,7 +68,7 @@ def build_llm(settings: Settings) -> RoutingProvider:
 
     Model ids pick their backend by prefix (see routing_provider); unprefixed ids use MODEL_PROVIDER.
     """
-    ollama = httpx.AsyncClient(base_url=settings.ollama_host, timeout=LLM_TIMEOUT_SECONDS)
+    ollama = httpx.AsyncClient(base_url=settings.ollama_host, timeout=settings.ollama_timeout_seconds)
     # One gate for every path into this Ollama server (direct and Strands); see llm/ollama_gate.py.
     gate = ModelSwapGate(ollama_unloader(ollama)) if settings.ollama_one_chat_model else None
     direct = OllamaProvider(
