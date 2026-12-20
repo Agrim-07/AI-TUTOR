@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import pytest
 
 from tutor.domain.models import UserProfile
-from tutor.profile.flow import AnswerError, ProfileFlow, parse_deadline
+from tutor.profile.flow import QUESTIONS, AnswerError, ProfileFlow, parse_deadline
 
 TODAY = date(2026, 12, 19)
 
@@ -55,10 +55,49 @@ def test_subject_must_be_a_code_not_a_name():
         ("2 weeks", TODAY + timedelta(days=14)),
         ("tomorrow", TODAY + timedelta(days=1)),
         ("2027-01-15", date(2027, 1, 15)),
+        ("in 3 weeks", TODAY + timedelta(days=21)),
+        ("in a week", TODAY + timedelta(days=7)),
     ],
 )
 def test_parse_deadline(text, expected):
     assert parse_deadline(text, today=TODAY) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("in 2 months", date(2027, 2, 20)),
+        ("in a month", date(2027, 1, 20)),
+        ("next month", date(2027, 1, 20)),
+        ("1 year", date(2027, 12, 20)),
+        ("In 1 Year.", date(2027, 12, 20)),
+        ("next year", date(2027, 12, 20)),
+        ("in a year", date(2027, 12, 20)),
+        ("2 years", date(2028, 12, 20)),
+        ("in 18 months", date(2028, 6, 20)),
+    ],
+)
+def test_months_and_years_become_a_date(text, expected):
+    assert parse_deadline(text, today=date(2026, 12, 20)) == expected
+
+
+def test_a_shorter_month_uses_its_last_day():
+    assert parse_deadline("in 1 month", today=date(2027, 1, 31)) == date(2027, 2, 28)
+    assert parse_deadline("1 year", today=date(2028, 2, 29)) == date(2029, 2, 28)
+
+
+@pytest.mark.parametrize("text", ["soon", "in months", "in next year", "a", "999 years", "9999-12-31"])
+def test_unusable_deadlines_are_refused(text):
+    with pytest.raises(AnswerError):
+        parse_deadline(text, today=TODAY)
+
+
+def test_the_question_and_the_error_both_show_the_accepted_forms():
+    prompt = next(q.prompt for q in QUESTIONS if q.key == "deadline")
+    with pytest.raises(AnswerError) as error:
+        parse_deadline("soon", today=TODAY)
+    for text in (prompt, str(error.value)):
+        assert "2027-01-15" in text and "2 months" in text and "next year" in text
 
 
 def test_past_deadline_rejected():

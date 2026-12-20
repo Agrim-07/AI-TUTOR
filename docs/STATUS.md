@@ -2,7 +2,7 @@
 
 **Machine:** Windows 11, RTX 3050 (4 GB), Ollama 0.40.24.
 
-**Tests:** 266 automated tests pass, with every model and network call mocked. Lint is clean.
+**Tests:** 289 automated tests pass, with every model and network call mocked. Lint is clean.
 
 ## What works, honestly
 
@@ -62,7 +62,7 @@
    .\run_tests.bat
    ```
 
-   Expect `266 passed` and no ruff errors.
+   Expect `289 passed` and no ruff errors.
 2. **App:**
 
    ```powershell

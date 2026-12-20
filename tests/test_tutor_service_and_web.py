@@ -147,6 +147,17 @@ async def test_state_survives_restart_and_pending_question_resumes(settings):
     assert "Welcome back" in resumed and QUESTION["question"] in resumed
 
 
+async def test_welcome_back_is_only_for_finished_profiles(settings):
+    clock = Clock()
+    tutor = make(settings, [QUESTION], clock=clock)
+    assert "winter-break study tutor" in texts(await say(tutor, ""))
+    await say(tutor, "yes")
+    clock.now += timedelta(hours=3)
+    again = texts(await say(tutor, ""))  # /start again, or a page reload, in the middle of onboarding
+    assert "winter-break study tutor" in again and "Welcome back" not in again
+    assert "college student" in again  # and it carries on with the next question
+
+
 async def test_users_are_isolated_end_to_end(settings):
     tutor = make(settings, [QUESTION, GOOD])
     await onboard_college(tutor, "alice_1234")

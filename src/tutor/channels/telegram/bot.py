@@ -19,7 +19,7 @@ import contextlib
 import logging
 from typing import Any
 
-from telegram import InputFile, KeyboardButton, ReplyKeyboardMarkup, Update
+from telegram import InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.constants import ChatAction
 from telegram.error import Conflict, NetworkError, TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
@@ -29,6 +29,7 @@ from tutor.channels.telegram.bridge import EXPORT_COMMANDS, HELP_TEXT, ChatLog, 
 
 logger = logging.getLogger(__name__)
 MAX_RETRY_SECONDS = 30.0
+NO_BUTTONS = ReplyKeyboardRemove()  # sent with every message without buttons: Telegram keeps old ones otherwise
 NOT_ALLOWED = "Sorry, this tutor bot is private. Ask its owner to add your Telegram user id: {user_id}"
 
 
@@ -90,12 +91,14 @@ class TelegramAdapter(ChannelAdapter):
 
     async def _on_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._guard(update, context):
-            await update.effective_message.reply_text(HELP_TEXT)
+            await update.effective_message.reply_text(HELP_TEXT, reply_markup=NO_BUTTONS)
 
     async def _on_whoami(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         # Works for everyone (no allowlist check): the owner needs this id for TELEGRAM_ALLOWED_USER_IDS.
         if update.effective_user and update.effective_message:
-            await update.effective_message.reply_text(f"Your Telegram user id: {update.effective_user.id}")
+            await update.effective_message.reply_text(
+                f"Your Telegram user id: {update.effective_user.id}", reply_markup=NO_BUTTONS
+            )
 
     async def _on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if await self._guard(update, context):
@@ -116,7 +119,9 @@ class TelegramAdapter(ChannelAdapter):
         else:
             source, filename = message.photo[-1], "photo.jpg"  # largest size Telegram offers
         if self._bridge.upload_too_large(source.file_size):
-            await message.reply_text(f"That file is too large (max {self._bridge.max_upload_mb} MB).")
+            await message.reply_text(
+                f"That file is too large (max {self._bridge.max_upload_mb} MB).", reply_markup=NO_BUTTONS
+            )
             return
         data = bytes(await (await source.get_file()).download_as_bytearray())
         await self._send(update, await self._bridge.on_file(update.effective_user.id, filename, data))
@@ -127,9 +132,13 @@ class TelegramAdapter(ChannelAdapter):
         command = (update.effective_message.text or "").split()[0].lstrip("/").split("@")[0].lower()
         exported = self._bridge.export(update.effective_user.id, command)
         if exported is None:
-            await update.effective_message.reply_text("Nothing to export yet for this subject.")
+            await update.effective_message.reply_text(
+                "Nothing to export yet for this subject.", reply_markup=NO_BUTTONS
+            )
             return
-        await update.effective_message.reply_document(InputFile(exported.data, filename=exported.filename))
+        await update.effective_message.reply_document(
+            InputFile(exported.data, filename=exported.filename), reply_markup=NO_BUTTONS
+        )
 
     @staticmethod
     def _on_polling_error(exc: TelegramError) -> None:
@@ -143,7 +152,9 @@ class TelegramAdapter(ChannelAdapter):
         # Log the type only: error text may echo user content.
         logger.error("telegram handler failed: %s", type(context.error).__name__)
         if isinstance(update, Update) and update.effective_message:
-            await update.effective_message.reply_text("Something went wrong on my side. Please try again.")
+            await update.effective_message.reply_text(
+                "Something went wrong on my side. Please try again.", reply_markup=NO_BUTTONS
+            )
 
     # ------------------------------------------------------------------ helpers
 
@@ -152,7 +163,7 @@ class TelegramAdapter(ChannelAdapter):
         if user is None or update.effective_message is None:
             return False
         if not self._bridge.is_allowed(user.id):
-            await update.effective_message.reply_text(NOT_ALLOWED.format(user_id=user.id))
+            await update.effective_message.reply_text(NOT_ALLOWED.format(user_id=user.id), reply_markup=NO_BUTTONS)
             return False
         if not self._log.first_time(update.effective_chat.id, update.effective_message.message_id):
             logger.warning("ignored a repeated telegram update")
@@ -161,11 +172,12 @@ class TelegramAdapter(ChannelAdapter):
         return True
 
     async def _send(self, update: Update, messages: list[ChatMessage]) -> None:
+        markup: Any = NO_BUTTONS
         for message in messages:
-            markup: Any = None
             if message.buttons:
                 rows = [[KeyboardButton(label)] for label in message.buttons]
                 markup = ReplyKeyboardMarkup(rows, resize_keyboard=True, one_time_keyboard=True)
             sent = await update.effective_message.reply_text(message.text or "…", reply_markup=markup)
+            markup = None if message.buttons or markup is None else NO_BUTTONS  # keep buttons this turn just showed
             if message.question_id:
                 self._log.question_shown(update.effective_chat.id, sent.message_id, message.question_id)

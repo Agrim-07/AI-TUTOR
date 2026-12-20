@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from telegram import ReplyKeyboardMarkup, ReplyKeyboardRemove
 from telegram.error import Conflict, InvalidToken, NetworkError, TimedOut
 
 from fakes import RecordingJobRunner, ScriptedLLM
@@ -256,3 +257,37 @@ def test_bot_token_and_keys_are_redacted_from_log_lines():
     assert redact(f"The token `{TOKEN}` was rejected") == "The token `<redacted>` was rejected"
     download = "GET https://api.telegram.org/file/bot" + TOKEN.replace(":", "%3A") + "/documents/file_0.pdf"
     assert redact(download) == "GET https://api.telegram.org/file/bot<redacted>/documents/file_0.pdf"
+
+
+# ---------------------------------------------------------------- stale buttons
+
+
+def keyboards(update):
+    """What each message did to the reply keyboard: 'show', 'remove' or None (left as it was)."""
+    kinds = {ReplyKeyboardMarkup: "show", ReplyKeyboardRemove: "remove", type(None): None}
+    return [kinds[type(c.kwargs.get("reply_markup"))] for c in update.effective_message.reply_text.await_args_list]
+
+
+async def test_messages_without_buttons_remove_the_old_keyboard(settings):
+    adapter = adapter_for(build_tutor(settings, llm=ScriptedLLM(), jobs=RecordingJobRunner()))
+    for text in ("", "yes", "1"):  # onboarding: plain questions
+        update = fake_update(text)
+        await adapter._on_text(update, fake_context())
+        assert keyboards(update) and set(keyboards(update)) == {"remove"}
+    for handler in (adapter._on_help, adapter._on_whoami):
+        update = fake_update()
+        await handler(update, fake_context())
+        assert keyboards(update) == ["remove"]
+
+
+async def test_buttons_shown_in_a_turn_survive_its_later_messages():
+    class Tutor(FakeTutor):
+        async def handle(self, message):
+            yield "Lesson."
+            yield OutboundReply("Verdict", ["Explain the gap", "next"])
+            yield OutboundReply("One more thing.")
+            yield OutboundReply("And another.")
+
+    update = fake_update()
+    await adapter_for(Tutor())._on_text(update, fake_context())
+    assert keyboards(update) == ["remove", "show", None, None]

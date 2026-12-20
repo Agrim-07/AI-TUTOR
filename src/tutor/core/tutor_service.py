@@ -221,7 +221,8 @@ class TutorService:
         elif phase == USER_PHASE_PROFILE:
             if not text:
                 question = self._flow.next_question(profile, set(state.get("answered", [])))
-                yield OutboundReply("Welcome back! " + (question.prompt if question else ""))
+                yield OutboundReply(WELCOME)  # no finished profile yet, so there is nothing to come "back" to
+                yield OutboundReply(question.prompt if question else "")
             else:
                 async for part in self._profile_step(profile, state, settings, text):
                     yield part

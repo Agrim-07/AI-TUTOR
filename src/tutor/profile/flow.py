@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -11,6 +12,9 @@ from tutor.domain.models import StudentType, UserProfile
 
 SUBJECT_CODE_PATTERN = re.compile(r"^[A-Za-z]{2,6}\s?-?\d{2,4}[A-Za-z]?$")
 URGENT_DAYS = 2
+MAX_DEADLINE_YEARS = 10  # the planner lays out every day up to the exam
+RELATIVE_DEADLINE = re.compile(r"(?:(?:in )?(?:(\d{1,3}) ?|(an?|one) )|next )(day|week|month|year)s?")
+DEADLINE_HINT = "a date like 2027-01-15, or a time from today like 'in 10 days', '3 weeks', '2 months' or 'next year'"
 
 
 class AnswerError(ValueError):
@@ -86,22 +90,38 @@ def _set_goal(p: UserProfile, answer: str) -> None:
     p.goal = _require_text(answer, 200)
 
 
+def _add_months(base: date, months: int) -> date:
+    """The same day ``months`` later, or the last day of a shorter month (31 Jan + 1 month = 28/29 Feb)."""
+    years, month_index = divmod(base.month - 1 + months, 12)
+    year, month = base.year + years, month_index + 1
+    return date(year, month, min(base.day, monthrange(year, month)[1]))
+
+
 def parse_deadline(answer: str, today: date | None = None) -> date:
-    """Accept 'YYYY-MM-DD', 'in N days', 'N days', 'tomorrow' or 'today'."""
-    text = answer.strip().lower()
+    """Turn an answer into a date: 'YYYY-MM-DD', 'today', 'tomorrow', or a time from today.
+
+    A time from today is 'in 10 days', '3 weeks', 'in a month', '1 year' or 'next year' (one year from today).
+    """
+    text = " ".join(answer.lower().split()).rstrip(".!")
     base = today or date.today()
     if text in {"today", "tomorrow"}:
         return base + timedelta(days=0 if text == "today" else 1)
-    match = re.fullmatch(r"(?:in\s+)?(\d{1,3})\s*(day|days|week|weeks)", text)
-    if match:
-        n = int(match.group(1)) * (7 if match.group(2).startswith("week") else 1)
-        return base + timedelta(days=n)
-    try:
-        parsed = date.fromisoformat(text)
-    except ValueError as exc:
-        raise AnswerError("Please give a date like 2027-01-15, or 'in 10 days'.") from exc
+    if match := RELATIVE_DEADLINE.fullmatch(text):
+        amount, unit = match.group(1) or match.group(2) or "1", match.group(3)
+        count = int(amount) if amount.isdecimal() else 1  # 'a', 'an', 'one' and 'next' all mean 1
+        if unit in ("day", "week"):
+            parsed = base + timedelta(days=count * (7 if unit == "week" else 1))
+        else:
+            parsed = _add_months(base, count * (12 if unit == "year" else 1))
+    else:
+        try:
+            parsed = date.fromisoformat(text)
+        except ValueError as exc:
+            raise AnswerError(f"Please give {DEADLINE_HINT}.") from exc
     if parsed < base:
         raise AnswerError("That date is in the past. When is your exam?")
+    if parsed.year - base.year > MAX_DEADLINE_YEARS:
+        raise AnswerError(f"That is more than {MAX_DEADLINE_YEARS} years away. Please check the date of your exam.")
     return parsed
 
 
@@ -146,7 +166,7 @@ QUESTIONS: tuple[ProfileQuestion, ...] = (
         "subject_code", "Which subject code do you want to study? (e.g. TCS 514)", _is_college, _set_subject_code
     ),
     ProfileQuestion("exam", "Which exam and stage? (e.g. GATE CSE)", _is_exam, _set_exam),
-    ProfileQuestion("deadline", "When is the exam? (a date like 2027-01-15, or 'in 10 days')", _always, _set_deadline),
+    ProfileQuestion("deadline", f"When is the exam? ({DEADLINE_HINT})", _always, _set_deadline),
     ProfileQuestion(
         "goal", "What's your goal? (e.g. just pass, score 8+ CGPA, top rank, real understanding)", _always, _set_goal
     ),
