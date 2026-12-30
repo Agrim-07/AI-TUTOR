@@ -46,7 +46,7 @@ Other runs:
 Add `--tier small` to either command for faster, simpler answers on a weak machine.
 
 `--demo` starts on a fresh, empty demo database (`data\demo\<time>\`). Old history never
-appears on screen. [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) is the 3-minute demo using it.
+appears on screen.
 
 ```powershell
 .\stop.bat

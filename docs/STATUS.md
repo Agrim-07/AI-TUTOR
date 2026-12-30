@@ -70,7 +70,6 @@
    ```
 
    - The browser opens at onboarding.
-   - Follow `docs/DEMO_SCRIPT.md`.
    - While a check question is pending, type `what is a TLB?`: the check stays open, and nothing is
      graded.
 3. **Stop it:**
